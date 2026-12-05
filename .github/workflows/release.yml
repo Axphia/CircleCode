@@ -57,9 +57,44 @@ jobs:
             *.tgz
           if-no-files-found: error
 
+  build-android:
+    name: Build Android .so (arm64-v8a, armeabi-v7a, x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain for Android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Android JNI .so libraries
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$ANDROID_NDK_HOME" ] && [ -d "${ANDROID_HOME:-}/ndk" ]; then
+            ANDROID_NDK_HOME="$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)"
+            export ANDROID_NDK_HOME
+          fi
+          echo "Using ANDROID_NDK_HOME=${ANDROID_NDK_HOME}"
+          cd native/rust
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../../android-jniLibs build --release
+          cd ../..
+          (cd android-jniLibs && zip -r ../circlecode-android-jniLibs.zip .)
+
+      - name: Upload Android .so artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: circlecode-android-artifacts
+          path: circlecode-android-jniLibs.zip
+          if-no-files-found: error
+
   release:
     name: Generate Changelog & Create GitHub Release
-    needs: build
+    needs: [build, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with full history
@@ -76,6 +111,11 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: circlecode-release-artifacts
+
+      - name: Download Android .so artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: circlecode-android-artifacts
 
       - name: Generate Changelog & Publish GitHub Release
         env:
@@ -184,6 +224,7 @@ jobs:
             native/include/circlecode.h \
             native/rust/target/release/libcirclecode_core.so \
             native/rust/target/release/libcirclecode_core.a \
+            circlecode-android-jniLibs.zip \
             *.tgz \
             --title "Release ${TAG}" \
             --notes-file RELEASE_NOTES.md \
