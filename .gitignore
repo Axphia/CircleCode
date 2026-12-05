@@ -12,3 +12,4 @@ RELEASE_NOTES.md
 
 # Generated sample outputs
 Samples/nodejs/*.svg
+.app
