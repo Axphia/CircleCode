@@ -1,4 +1,4 @@
-/* Circle Code Scanner v1.0.0 — dependency-free JavaScript circular code decoder.
+/* Circle Code Scanner v1.1.8 — dependency-free JavaScript circular code decoder.
  *
  * Scans CircleCode circular barcodes from images, canvases, and live camera streams.
  * Works 100% client-side in the browser or headless in Node.js.

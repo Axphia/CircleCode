@@ -18,7 +18,8 @@
   'use strict';
 
   // --- Encoder ---
-  /* Circle Code codec v1 — dependency-free JavaScript library.
+  var encoderExports = (function () {
+/* Circle Code codec v1 — dependency-free JavaScript library.
  *
  * Use as an ES module:
  *   import { buildModel, renderToCanvas, parsePayloadBits } from 'https://circlecode.js.org/circle-code.js';
@@ -459,9 +460,39 @@ const CircleCode = {
 
 if (typeof window !== 'undefined') window.CircleCode = CircleCode;
 
+  return {
+    VERSION: VERSION,
+    DISC_R: DISC_R,
+    R_START: R_START,
+    R_END: R_END,
+    CENTER_R: CENTER_R,
+    DASH_OFF: DASH_OFF,
+    DASH_LEN: DASH_LEN,
+    xmur3: xmur3,
+    mulberry32: mulberry32,
+    rngFrom: rngFrom,
+    radii: radii,
+    slotCount: slotCount,
+    buildModel: buildModel,
+    getRuns: getRuns,
+    renderToCanvas: renderToCanvas,
+    renderToSVG: renderToSVG,
+    modelToBits: modelToBits,
+    parseBits: parseBits,
+    parsePayloadBits: parsePayloadBits,
+    parseBitsAt: parseBitsAt,
+    repairLens: repairLens,
+    correctBitFlips: correctBitFlips,
+    finishBits: finishBits,
+    orderMirroredBits: orderMirroredBits,
+    otsuThreshold: otsuThreshold,
+    kmeansThreshold: kmeansThreshold
+  };
+  })();
 
   // --- Scanner ---
-  /* Circle Code Scanner v1.0.0 — dependency-free JavaScript circular code decoder.
+  var scannerExports = (function () {
+/* Circle Code Scanner v1.1.8 — dependency-free JavaScript circular code decoder.
  *
  * Scans CircleCode circular barcodes from images, canvases, and live camera streams.
  * Works 100% client-side in the browser or headless in Node.js.
@@ -474,15 +505,22 @@ if (typeof window !== 'undefined') window.CircleCode = CircleCode;
  *   <!-- Exposes window.CircleScanner -->
  */
 
+const VERSION = '1.1.8';
+const DISC_R = 190;
+const R_START = 55;
+const R_END = 157;
+const CENTER_R = 42;
 
+function radii(k) {
+  const out = [];
+  if (k === 1) return [110];
+  for (let i = 0; i < k; i++) out.push(R_START + (R_END - R_START) * i / (k - 1));
+  return out;
+}
 
-
-
-
-
-
-
-
+function slotCount(r, density) {
+  return Math.max(12, Math.floor(r * density));
+}
 
 // -------------------------------------------------------------
 // Data-Oriented Precomputed Look-Up Tables (LUT) & Scratch Buffers
@@ -1722,31 +1760,14 @@ if (typeof window !== 'undefined') {
   };
 }
 
-
   return {
     VERSION: VERSION,
     DISC_R: DISC_R,
     R_START: R_START,
     R_END: R_END,
     CENTER_R: CENTER_R,
-    DASH_OFF: DASH_OFF,
-    DASH_LEN: DASH_LEN,
-    xmur3: xmur3,
-    mulberry32: mulberry32,
-    rngFrom: rngFrom,
     radii: radii,
     slotCount: slotCount,
-    buildModel: buildModel,
-    getRuns: getRuns,
-    renderToCanvas: renderToCanvas,
-    renderToSVG: renderToSVG,
-    modelToBits: modelToBits,
-    parsePayloadBits: parsePayloadBits,
-    correctBitFlips: correctBitFlips,
-    finishBits: finishBits,
-    orderMirroredBits: orderMirroredBits,
-    otsuThreshold: otsuThreshold,
-    kmeansThreshold: kmeansThreshold,
     fastCos: fastCos,
     fastSin: fastSin,
     toGrayscale: toGrayscale,
@@ -1770,4 +1791,7 @@ if (typeof window !== 'undefined') {
     scanImage: scanImage,
     CircleScanner: CircleScanner
   };
+  })();
+
+  return Object.assign({}, encoderExports, scannerExports);
 }));

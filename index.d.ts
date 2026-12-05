@@ -123,14 +123,22 @@ export declare function rngFrom(str: string): () => number;
 export declare function radii(k: number): number[];
 export declare function slotCount(r: number, density: number): number;
 
-// Encoder & Renderers
+// Encoder & Model
 export declare function buildModel(payload: string, opts?: ModelOptions): CircleCodeModel;
 export declare function getRuns(bits: number[]): ArcRun[];
 export declare function renderToCanvas(model: CircleCodeModel, ctx: CanvasRenderingContext2D, size?: number, opts?: RenderOptions): void;
 export declare function renderToSVG(model: CircleCodeModel, opts?: RenderOptions): string;
+export declare function modelToBits(model: CircleCodeModel): number[];
 export declare function parsePayloadBits(bits: number[]): ScanResult;
+export declare function correctBitFlips(bits: number[], conf: number[], len: number, aggressive?: boolean): (ScanResult & { fixed: number }) | null;
+export declare function finishBits(bits: number[], conf: number[], aggressive?: boolean, gate?: { fMean: number; minSep: number }): { p: ScanResult; fixed: number };
+export declare function orderMirroredBits(ringsLums: number[][], ringThr: number[]): { bits: number[]; conf: number[] };
+export declare function otsuThreshold(vals: ArrayLike<number>): { thr: number; sep: number };
+export declare function kmeansThreshold(vals: ArrayLike<number>): { thr: number; sep: number; dark?: number };
 
 // Low-level Computer Vision & Thresholding Helpers
+export declare function fastCos(rad: number): number;
+export declare function fastSin(rad: number): number;
 export declare function toGrayscale(imageData: { data: Uint8ClampedArray | Uint8Array; width: number; height: number }, mode?: 'luminance' | 'red' | 'green' | 'blue'): Float32Array;
 export declare function sample(g: Float32Array, w: number, h: number, cx: number, cy: number, r?: number, ang?: number, aspect?: number, tilt?: number): number;
 export declare function sampleRadialMin(g: Float32Array, w: number, h: number, cx: number, cy: number, r: number, ang: number, scale?: number, aspect?: number, tilt?: number): number;
@@ -167,3 +175,53 @@ export declare class CircleScanner {
   toggleTorch(): Promise<boolean>;
   setWasmEngine(wasmEngine: WasmScannerEngine): void;
 }
+
+declare const CircleCode: {
+  VERSION: typeof VERSION;
+  DISC_R: typeof DISC_R;
+  R_START: typeof R_START;
+  R_END: typeof R_END;
+  CENTER_R: typeof CENTER_R;
+  DASH_OFF: typeof DASH_OFF;
+  DASH_LEN: typeof DASH_LEN;
+  xmur3: typeof xmur3;
+  mulberry32: typeof mulberry32;
+  rngFrom: typeof rngFrom;
+  radii: typeof radii;
+  slotCount: typeof slotCount;
+  buildModel: typeof buildModel;
+  getRuns: typeof getRuns;
+  renderToCanvas: typeof renderToCanvas;
+  renderToSVG: typeof renderToSVG;
+  modelToBits: typeof modelToBits;
+  parsePayloadBits: typeof parsePayloadBits;
+  correctBitFlips: typeof correctBitFlips;
+  finishBits: typeof finishBits;
+  orderMirroredBits: typeof orderMirroredBits;
+  otsuThreshold: typeof otsuThreshold;
+  kmeansThreshold: typeof kmeansThreshold;
+  fastCos: typeof fastCos;
+  fastSin: typeof fastSin;
+  toGrayscale: typeof toGrayscale;
+  sample: typeof sample;
+  sampleRadialMin: typeof sampleRadialMin;
+  median3: typeof median3;
+  otsuThr: typeof otsuThr;
+  kmeans2: typeof kmeans2;
+  parseBitsAt: typeof parseBitsAt;
+  parseBits: typeof parseBits;
+  repairLens: typeof repairLens;
+  correctBits: typeof correctBits;
+  finderScore: typeof finderScore;
+  mirrorFinderScore: typeof mirrorFinderScore;
+  tryConfig: typeof tryConfig;
+  tryConfigMirrored: typeof tryConfigMirrored;
+  findCenterAndScale: typeof findCenterAndScale;
+  estimateDisc: typeof estimateDisc;
+  scanImageData: typeof scanImageData;
+  scanCanvas: typeof scanCanvas;
+  scanImage: typeof scanImage;
+  CircleScanner: typeof CircleScanner;
+};
+
+export default CircleCode;

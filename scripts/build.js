@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import vm from 'vm';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -10,32 +11,184 @@ if (!fs.existsSync(distDir)) {
   fs.mkdirSync(distDir, { recursive: true });
 }
 
-console.log('Building CircleCode UMD bundle...');
+const REGEX_PREV_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'in', 'instanceof', 'typeof',
+  'void', 'delete', 'new', 'else', 'do', 'yield', 'await'
+]);
 
-const encoderCode = fs.readFileSync(path.resolve(root, 'circle-code.js'), 'utf8')
-  .replace(/\r\n/g, '\n')
-  .replace(/export\s+default\s+[^;]+;/g, '')
-  .replace(/^export\s+/gm, '');
+const REGEX_PREV_PUNCT = new Set([
+  '(', '[', '{', ',', ';', ':', '=', '!', '&', '|', '?', '~', '^', '+', '-', '*', '%', '<', '>'
+]);
 
-let scannerCode = fs.readFileSync(path.resolve(root, 'circle-scanner.js'), 'utf8')
-  .replace(/\r\n/g, '\n')
-  .replace(/export\s+default\s+[^;]+;/g, '')
-  .replace(/^export\s+/gm, '');
+/**
+ * Strip JS comments (`//` and `/* ... *\/`) without corrupting strings,
+ * template literals, or regex literals.
+ */
+function stripCommentsSafely(code) {
+  let out = '';
+  const len = code.length;
+  let i = 0;
+  let lastSig = '';
+  let lastWord = '';
 
-// Strip duplicate constants and helper declarations already defined by encoderCode
-scannerCode = scannerCode
-  .replace(/const\s+VERSION\s*=[^;]+;/g, '')
-  .replace(/const\s+DISC_R\s*=[^;]+;/g, '')
-  .replace(/const\s+R_START\s*=[^;]+;/g, '')
-  .replace(/const\s+R_END\s*=[^;]+;/g, '')
-  .replace(/const\s+CENTER_R\s*=[^;]+;/g, '')
-  .replace(/function\s+radii\s*\([\s\S]*?^}/m, '')
-  .replace(/function\s+slotCount\s*\([\s\S]*?^}/m, '');
+  const canStartRegex = () => {
+    if (!lastSig) return true;
+    if (REGEX_PREV_PUNCT.has(lastSig)) return true;
+    if (lastSig === 'word' && REGEX_PREV_KEYWORDS.has(lastWord)) return true;
+    return false;
+  };
 
-const pkg = JSON.parse(fs.readFileSync(path.resolve(root, 'package.json'), 'utf8'));
+  while (i < len) {
+    const ch = code[i];
 
-const umdBundle = `/**
- * CircleCode v${pkg.version} — Universal Module Definition (UMD)
+    // Single or double quoted string
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < len) {
+        const c = code[i];
+        out += c;
+        i++;
+        if (c === '\\' && i < len) {
+          out += code[i++];
+        } else if (c === quote) {
+          break;
+        }
+      }
+      lastSig = 'str';
+      lastWord = '';
+      continue;
+    }
+
+    // Template literal
+    if (ch === '`') {
+      out += ch;
+      i++;
+      let tplDepth = 0;
+      while (i < len) {
+        const c = code[i];
+        if (c === '\\' && i + 1 < len) {
+          out += c + code[i + 1];
+          i += 2;
+          continue;
+        }
+        if (c === '$' && code[i + 1] === '{') {
+          out += '${';
+          i += 2;
+          tplDepth++;
+          continue;
+        }
+        if (tplDepth > 0) {
+          if (c === '{') tplDepth++;
+          else if (c === '}') tplDepth--;
+          out += c;
+          i++;
+          continue;
+        }
+        out += c;
+        i++;
+        if (c === '`') break;
+      }
+      lastSig = 'tpl';
+      lastWord = '';
+      continue;
+    }
+
+    // Comments or regex literal
+    if (ch === '/') {
+      const next = code[i + 1];
+      if (next === '/') {
+        i += 2;
+        while (i < len && code[i] !== '\n') i++;
+        continue;
+      }
+      if (next === '*') {
+        i += 2;
+        while (i < len && !(code[i] === '*' && code[i + 1] === '/')) i++;
+        i += 2;
+        out += ' ';
+        continue;
+      }
+      if (canStartRegex()) {
+        out += ch;
+        i++;
+        let inClass = false;
+        while (i < len) {
+          const c = code[i];
+          out += c;
+          i++;
+          if (c === '\\' && i < len) {
+            out += code[i++];
+          } else if (c === '[' && !inClass) {
+            inClass = true;
+          } else if (c === ']' && inClass) {
+            inClass = false;
+          } else if (c === '/' && !inClass) {
+            break;
+          } else if (c === '\n') {
+            break;
+          }
+        }
+        while (i < len && /[a-z]/i.test(code[i])) {
+          out += code[i++];
+        }
+        lastSig = 'regex';
+        lastWord = '';
+        continue;
+      }
+    }
+
+    // Identifiers / keywords
+    if (/[a-zA-Z_$]/.test(ch)) {
+      let word = ch;
+      i++;
+      while (i < len && /[a-zA-Z0-9_$]/.test(code[i])) {
+        word += code[i++];
+      }
+      out += word;
+      lastSig = 'word';
+      lastWord = word;
+      continue;
+    }
+
+    // Numbers
+    if (/[0-9]/.test(ch)) {
+      let num = ch;
+      i++;
+      while (i < len && /[0-9a-fA-FxXoObBn._]/.test(code[i])) {
+        num += code[i++];
+      }
+      out += num;
+      lastSig = 'num';
+      lastWord = '';
+      continue;
+    }
+
+    if (!/\s/.test(ch)) {
+      lastSig = ch;
+      lastWord = '';
+    }
+    out += ch;
+    i++;
+  }
+
+  return out;
+}
+
+/**
+ * Strip top-level ESM `export` keywords and `export default ...;` statements.
+ */
+function stripEsmExports(source) {
+  return source
+    .replace(/\r\n/g, '\n')
+    .replace(/^export\s+default\s+[^;\n]+;\s*$/gm, '')
+    .replace(/^export\s+(?=(?:const|let|var|function|async\s+function|class)\b)/gm, '');
+}
+
+function wrapUmd(version, body) {
+  return `/**
+ * CircleCode v${version} — Universal Module Definition (UMD)
  * https://circlecode.js.org
  * (c) 2026 Axphia Project. MIT License.
  */
@@ -53,61 +206,75 @@ const umdBundle = `/**
 }(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : this)), function () {
   'use strict';
 
-  // --- Encoder ---
-  ${encoderCode}
-
-  // --- Scanner ---
-  ${scannerCode}
-
-  return {
-    VERSION: VERSION,
-    DISC_R: DISC_R,
-    R_START: R_START,
-    R_END: R_END,
-    CENTER_R: CENTER_R,
-    DASH_OFF: DASH_OFF,
-    DASH_LEN: DASH_LEN,
-    xmur3: xmur3,
-    mulberry32: mulberry32,
-    rngFrom: rngFrom,
-    radii: radii,
-    slotCount: slotCount,
-    buildModel: buildModel,
-    getRuns: getRuns,
-    renderToCanvas: renderToCanvas,
-    renderToSVG: renderToSVG,
-    modelToBits: modelToBits,
-    parsePayloadBits: parsePayloadBits,
-    correctBitFlips: correctBitFlips,
-    finishBits: finishBits,
-    orderMirroredBits: orderMirroredBits,
-    otsuThreshold: otsuThreshold,
-    kmeansThreshold: kmeansThreshold,
-    fastCos: fastCos,
-    fastSin: fastSin,
-    toGrayscale: toGrayscale,
-    sample: sample,
-    sampleRadialMin: sampleRadialMin,
-    median3: median3,
-    otsuThr: otsuThr,
-    kmeans2: kmeans2,
-    parseBitsAt: parseBitsAt,
-    parseBits: parseBits,
-    repairLens: repairLens,
-    correctBits: correctBits,
-    finderScore: finderScore,
-    mirrorFinderScore: mirrorFinderScore,
-    tryConfig: tryConfig,
-    tryConfigMirrored: tryConfigMirrored,
-    findCenterAndScale: findCenterAndScale,
-    estimateDisc: estimateDisc,
-    scanImageData: scanImageData,
-    scanCanvas: scanCanvas,
-    scanImage: scanImage,
-    CircleScanner: CircleScanner
-  };
+${body}
 }));
 `;
+}
+
+function wrapCjs(version, label, body) {
+  return `/**
+ * CircleCode ${label} v${version} — CommonJS
+ * https://circlecode.js.org
+ * (c) 2026 Axphia Project. MIT License.
+ */
+'use strict';
+
+module.exports = (function () {
+${body}
+})();
+`;
+}
+
+function validateJs(code, filename) {
+  new vm.Script(code, { filename });
+}
+
+console.log('Building CircleCode bundles...');
+
+const pkg = JSON.parse(fs.readFileSync(path.resolve(root, 'package.json'), 'utf8'));
+const encoderCode = stripEsmExports(fs.readFileSync(path.resolve(root, 'circle-code.js'), 'utf8'));
+const scannerCode = stripEsmExports(fs.readFileSync(path.resolve(root, 'circle-scanner.js'), 'utf8'));
+
+const ENCODER_EXPORTS = [
+  'VERSION', 'DISC_R', 'R_START', 'R_END', 'CENTER_R', 'DASH_OFF', 'DASH_LEN',
+  'xmur3', 'mulberry32', 'rngFrom', 'radii', 'slotCount',
+  'buildModel', 'getRuns', 'renderToCanvas', 'renderToSVG',
+  'modelToBits', 'parseBits', 'parsePayloadBits', 'parseBitsAt', 'repairLens',
+  'correctBitFlips', 'finishBits', 'orderMirroredBits',
+  'otsuThreshold', 'kmeansThreshold'
+];
+
+const SCANNER_EXPORTS = [
+  'VERSION', 'DISC_R', 'R_START', 'R_END', 'CENTER_R',
+  'radii', 'slotCount',
+  'fastCos', 'fastSin',
+  'toGrayscale', 'sample', 'sampleRadialMin', 'median3', 'otsuThr', 'kmeans2',
+  'parseBitsAt', 'parseBits', 'repairLens', 'correctBits',
+  'finderScore', 'mirrorFinderScore', 'tryConfig', 'tryConfigMirrored',
+  'findCenterAndScale', 'estimateDisc', 'scanImageData', 'scanCanvas', 'scanImage',
+  'CircleScanner'
+];
+
+const formatReturnObj = (names) =>
+  '  return {\n' + names.map(n => `    ${n}: ${n}`).join(',\n') + '\n  };';
+
+const encoderModuleBody = `${encoderCode}\n${formatReturnObj(ENCODER_EXPORTS)}`;
+const scannerModuleBody = `${scannerCode}\n${formatReturnObj(SCANNER_EXPORTS)}`;
+
+const umdBody = `  // --- Encoder ---
+  var encoderExports = (function () {
+${encoderModuleBody}
+  })();
+
+  // --- Scanner ---
+  var scannerExports = (function () {
+${scannerModuleBody}
+  })();
+
+  return Object.assign({}, encoderExports, scannerExports);`;
+
+const umdBundle = wrapUmd(pkg.version, umdBody);
+validateJs(umdBundle, 'dist/circlecode.umd.js');
 
 fs.writeFileSync(path.resolve(distDir, 'circlecode.umd.js'), umdBundle, 'utf8');
 console.log('✓ Created dist/circlecode.umd.js (' + (Buffer.byteLength(umdBundle) / 1024).toFixed(1) + ' KB)');
@@ -115,11 +282,22 @@ console.log('✓ Created dist/circlecode.umd.js (' + (Buffer.byteLength(umdBundl
 fs.writeFileSync(path.resolve(root, 'index.cjs'), umdBundle, 'utf8');
 console.log('✓ Created index.cjs (' + (Buffer.byteLength(umdBundle) / 1024).toFixed(1) + ' KB)');
 
-// Simple minifier (remove comments, excessive whitespace)
-const minified = umdBundle
-  .replace(/\/\*[\s\S]*?\*\//g, '')
-  .replace(/^\s*\/\/.*$/gm, '')
-  .replace(/\n\s*\n/g, '\n');
+const encoderCjs = wrapCjs(pkg.version, 'Encoder', encoderModuleBody);
+validateJs(encoderCjs, 'dist/encoder.cjs');
+fs.writeFileSync(path.resolve(distDir, 'encoder.cjs'), encoderCjs, 'utf8');
+console.log('✓ Created dist/encoder.cjs (' + (Buffer.byteLength(encoderCjs) / 1024).toFixed(1) + ' KB)');
+
+const scannerCjs = wrapCjs(pkg.version, 'Scanner', scannerModuleBody);
+validateJs(scannerCjs, 'dist/scanner.cjs');
+fs.writeFileSync(path.resolve(distDir, 'scanner.cjs'), scannerCjs, 'utf8');
+console.log('✓ Created dist/scanner.cjs (' + (Buffer.byteLength(scannerCjs) / 1024).toFixed(1) + ' KB)');
+
+const minified = stripCommentsSafely(umdBundle)
+  .split('\n')
+  .map(line => line.trim())
+  .filter(line => line.length > 0)
+  .join('\n');
+validateJs(minified, 'dist/circlecode.min.js');
 
 fs.writeFileSync(path.resolve(distDir, 'circlecode.min.js'), minified, 'utf8');
 console.log('✓ Created dist/circlecode.min.js (' + (Buffer.byteLength(minified) / 1024).toFixed(1) + ' KB)');

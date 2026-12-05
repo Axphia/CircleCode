@@ -26,14 +26,14 @@
       "require": "./index.cjs"
     },
     "./encoder": {
-      "types": "./index.d.ts",
+      "types": "./dist/encoder.d.ts",
       "import": "./circle-code.js",
-      "require": "./index.cjs"
+      "require": "./dist/encoder.cjs"
     },
     "./scanner": {
-      "types": "./index.d.ts",
+      "types": "./dist/scanner.d.ts",
       "import": "./circle-scanner.js",
-      "require": "./index.cjs"
+      "require": "./dist/scanner.cjs"
     },
     "./worker": "./scanner-worker.js",
     "./wasm": {
@@ -46,7 +46,7 @@
     "test": "node test/test.js && node test/test-generator.js",
     "test:wasm": "node test/test-wasm.js",
     "build": "node scripts/build.js",
-    "build:wasm": "cd native/rust && wasm-pack build --target web --release",
+    "build:wasm": "cd native/rust && wasm-pack build --target web --release --out-dir ../../wasm",
     "build:native": "cd native/rust && cargo build --release"
   },
   "repository": {
