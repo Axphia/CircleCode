@@ -78,5 +78,8 @@
   "homepage": "https://circlecode.js.org",
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@axphia/circlecode": "^1.1.8"
   }
 }
