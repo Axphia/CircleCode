@@ -177,7 +177,7 @@ class CircleCodeNative {
         metaPtr,
       );
 
-      if (decodedLen > 0 && metaPtr.ref.ok == 1) {
+      if (decodedLen > 0 && metaPtr.ref.ok == 1 && decodedLen <= 256) {
         final payload = utf8.decode(textBuf.asTypedList(decodedLen));
         return CircleCodeScanResult(
           ok: true,
@@ -187,6 +187,34 @@ class CircleCodeNative {
           sep: metaPtr.ref.sep,
           fixed: metaPtr.ref.fixed,
         );
+      } else if (decodedLen < -1 && metaPtr.ref.ok == 1) {
+        final requiredCap = -decodedLen;
+        final largeBuf = calloc<ffi.Uint8>(requiredCap);
+        try {
+          final retryLen = _scanRgba(
+            framePtr,
+            rgbaBytes.length,
+            width,
+            height,
+            aggressive ? 1 : 0,
+            largeBuf,
+            requiredCap,
+            metaPtr,
+          );
+          if (retryLen > 0 && metaPtr.ref.ok == 1 && retryLen <= requiredCap) {
+            final payload = utf8.decode(largeBuf.asTypedList(retryLen));
+            return CircleCodeScanResult(
+              ok: true,
+              text: payload,
+              rings: metaPtr.ref.rings,
+              rot: metaPtr.ref.rot,
+              sep: metaPtr.ref.sep,
+              fixed: metaPtr.ref.fixed,
+            );
+          }
+        } finally {
+          calloc.free(largeBuf);
+        }
       }
       return const CircleCodeScanResult(ok: false);
     } finally {

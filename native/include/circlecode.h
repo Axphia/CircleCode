@@ -56,7 +56,7 @@ char* circlecode_encode_svg(
  * @param out_text_buf  Output buffer for UTF-8 decoded payload (may be NULL)
  * @param out_text_cap  Capacity of `out_text_buf` in bytes (e.g. 256)
  * @param out_meta      Optional pointer to CircleCodeResultC metadata struct (may be NULL)
- * @return              > 0: number of UTF-8 bytes decoded; 0: no code detected; < 0: invalid buffer
+ * @return              > 0: actual UTF-8 bytes written (excluding NUL); 0: no code detected (or empty payload); -1: invalid buffer; < -1: buffer too small, -return is required capacity in bytes (including NUL)
  */
 int32_t circlecode_scan_rgba(
     const uint8_t* rgba_ptr,
@@ -90,6 +90,7 @@ void circlecode_free_string(char* ptr);
 } // extern "C"
 
 #include <string>
+#include <vector>
 
 namespace circlecode {
 
@@ -142,7 +143,7 @@ inline ScanOutcome scan_rgba(
         sizeof(buf),
         &meta
     );
-    if (n > 0 && meta.ok) {
+    if (n > 0 && meta.ok && static_cast<size_t>(n) < sizeof(buf)) {
         out.ok = true;
         out.text.assign(buf, static_cast<size_t>(n));
         out.rings = meta.rings;
@@ -150,6 +151,28 @@ inline ScanOutcome scan_rgba(
         out.rot = meta.rot;
         out.sep = meta.sep;
         out.fixed = meta.fixed;
+    } else if (n < -1 && meta.ok) {
+        size_t req_cap = static_cast<size_t>(-n);
+        std::vector<uint8_t> dyn_buf(req_cap, 0);
+        n = circlecode_scan_rgba(
+            rgba,
+            width * height * 4,
+            width,
+            height,
+            aggressive ? 1 : 0,
+            dyn_buf.data(),
+            dyn_buf.size(),
+            &meta
+        );
+        if (n > 0 && meta.ok && static_cast<size_t>(n) < dyn_buf.size()) {
+            out.ok = true;
+            out.text.assign(reinterpret_cast<const char*>(dyn_buf.data()), static_cast<size_t>(n));
+            out.rings = meta.rings;
+            out.density = meta.density;
+            out.rot = meta.rot;
+            out.sep = meta.sep;
+            out.fixed = meta.fixed;
+        }
     }
     return out;
 }

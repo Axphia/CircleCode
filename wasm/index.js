@@ -16,7 +16,15 @@ let initialized = false;
  */
 export async function ensureWasm(wasmBinaryOrUrl) {
   if (initialized) return true;
-  if (wasmBinaryOrUrl !== undefined && (typeof wasmBinaryOrUrl !== 'object' || wasmBinaryOrUrl === null || Object.getPrototypeOf(wasmBinaryOrUrl) !== Object.prototype)) {
+  if (wasmBinaryOrUrl === undefined) {
+    if (typeof process !== 'undefined' && process.versions?.node) {
+      const { readFile } = await import('fs/promises');
+      const wasmBytes = await readFile(new URL('./circlecode_core_bg.wasm', import.meta.url));
+      await initWasm({ module_or_path: wasmBytes });
+    } else {
+      await initWasm();
+    }
+  } else if (typeof wasmBinaryOrUrl !== 'object' || wasmBinaryOrUrl === null || Object.getPrototypeOf(wasmBinaryOrUrl) !== Object.prototype) {
     await initWasm({ module_or_path: wasmBinaryOrUrl });
   } else {
     await initWasm(wasmBinaryOrUrl);

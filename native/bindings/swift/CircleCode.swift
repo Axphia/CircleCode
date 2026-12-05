@@ -68,7 +68,7 @@ public enum CircleCodeScanner {
             )
         }
 
-        if decodedLen > 0 && meta.ok == 1 {
+        if decodedLen > 0 && meta.ok == 1 && Int(decodedLen) <= textBuffer.count {
             let text = String(bytes: textBuffer.prefix(Int(decodedLen)), encoding: .utf8)
             return CircleCodeScanResult(
                 ok: true,
@@ -78,6 +78,34 @@ public enum CircleCodeScanner {
                 separation: meta.sep,
                 correctedBits: Int(meta.fixed)
             )
+        } else if decodedLen < -1 && meta.ok == 1 {
+            var largeBuffer = [UInt8](repeating: 0, count: Int(-decodedLen))
+            let retryLen: Int32 = rgba.withUnsafeBytes { rawBuffer in
+                guard let baseAddress = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+                    return -1
+                }
+                return circlecode_scan_rgba(
+                    baseAddress,
+                    rgba.count,
+                    width,
+                    height,
+                    aggressive ? 1 : 0,
+                    &largeBuffer,
+                    largeBuffer.count,
+                    &meta
+                )
+            }
+            if retryLen > 0 && meta.ok == 1 && Int(retryLen) <= largeBuffer.count {
+                let text = String(bytes: largeBuffer.prefix(Int(retryLen)), encoding: .utf8)
+                return CircleCodeScanResult(
+                    ok: true,
+                    text: text,
+                    rings: Int(meta.rings),
+                    rotationRadians: meta.rot,
+                    separation: meta.sep,
+                    correctedBits: Int(meta.fixed)
+                )
+            }
         }
 
         return CircleCodeScanResult(ok: false, text: nil, rings: 0, rotationRadians: 0, separation: 0, correctedBits: 0)

@@ -8,6 +8,7 @@ public final class CircleCode {
 
     static {
         System.loadLibrary("circlecode_core");
+        System.loadLibrary("circlecode_jni");
     }
 
     private CircleCode() {}
