@@ -6,7 +6,7 @@
 #include <jni.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "../../include/circlecode.h"
+#include "circlecode.h"
 
 JNIEXPORT jstring JNICALL
 Java_org_axphia_circlecode_CircleCode_encodeSvgNative(
