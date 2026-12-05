@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Rust / WASM build artifacts
+native/rust/target/
+native/rust/pkg/
+
+# Package / release artifacts
+*.tgz
+package-lock.json
+RELEASE_NOTES.md
+
+# Generated sample outputs
+Samples/nodejs/*.svg

@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { createRequire } from 'module';
 import {
   VERSION,
   buildModel,
@@ -9,6 +10,7 @@ import {
   findCenterAndScale,
   scanImageData
 } from '../index.js';
+import { renderSyntheticCode } from './helpers.js';
 
 console.log('--- Running CircleCode Package Test Suite ---');
 console.log('Version:', VERSION);
@@ -102,54 +104,6 @@ assert.ok(unicodeSvg.includes('>ก😀\ufffd\ufffd\ufffd\ufffd</text>'));
 console.log('✓ SVG escaping, image URL validation, and logo presets work');
 
 // 5. Test Synthetic Image Scan Roundtrip (Circle & LonCle Modes)
-function renderSyntheticCode(model, w = 400, h = 400, rot = 0.4, style = 'circle') {
-  const rgba = new Uint8ClampedArray(w * h * 4).fill(255);
-  function setPx(x, y, r, g, b) {
-    if (x < 0 || y < 0 || x >= w || y >= h) return;
-    const idx = (y * w + x) * 4;
-    rgba[idx] = r; rgba[idx + 1] = g; rgba[idx + 2] = b; rgba[idx + 3] = 255;
-  }
-  const cx = w / 2, cy = h / 2, scale = w / 400;
-  const badgeR = 42 * scale;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const dx = x - cx, dy = y - cy;
-      if (dx * dx + dy * dy <= badgeR * badgeR) setPx(x, y, 20, 20, 20);
-    }
-  }
-  if (style === 'loncle') {
-    model.rings.forEach(rg => {
-      const r = rg.r * scale, n = rg.slots.length, slot = (Math.PI * 2) / n;
-      const bits = rg.slots.map(sl => (sl.finder || sl.bit === 1) ? 1 : 0);
-      const runs = getRuns(bits);
-      runs.forEach(({ start, len, full }) => {
-        const a0 = full ? rot : (rot + (start / n) * Math.PI * 2 + slot * 0.15);
-        const a1 = full ? (rot + Math.PI * 2) : (a0 + (len - 1) * slot + slot * 0.70);
-        for (let th = a0; th <= a1; th += 0.003) {
-          for (let dr = -3.2 * scale; dr <= 3.2 * scale; dr += 0.7 * scale) {
-            setPx(Math.round(cx + (r + dr) * Math.cos(th)), Math.round(cy + (r + dr) * Math.sin(th)), 20, 20, 20);
-          }
-        }
-      });
-    });
-  } else {
-    model.rings.forEach(rg => {
-      const r = rg.r * scale, n = rg.slots.length, slot = (Math.PI * 2) / n;
-      rg.slots.forEach((d, j) => {
-        const color = d.bit ? 20 : 150;
-        const a0 = (j / n) * Math.PI * 2 + rot + slot * 0.28;
-        const a1 = a0 + slot * 0.44;
-        for (let th = a0; th <= a1; th += 0.003) {
-          for (let dr = -3.2 * scale; dr <= 3.2 * scale; dr += 0.7 * scale) {
-            setPx(Math.round(cx + (r + dr) * Math.cos(th)), Math.round(cy + (r + dr) * Math.sin(th)), color, color, color);
-          }
-        }
-      });
-    });
-  }
-  return { data: rgba, width: w, height: h };
-}
-
 console.log('Testing full scanImageData roundtrips for Circle & LonCle...');
 
 // Test roundtrip: Circle mode
@@ -173,4 +127,35 @@ assert.strictEqual(resLong.ok, true);
 assert.strictEqual(resLong.text, longText);
 console.log('✓ Decoded long payload ("' + resLong.text + '")');
 
-console.log('🎉 All Circle and LonCle test cases passed cleanly!');
+// 6. Test CommonJS (index.cjs) require() exports and roundtrip
+const require = createRequire(import.meta.url);
+const cjs = require('../index.cjs');
+const expectedCjsFunctions = [
+  'buildModel',
+  'getRuns',
+  'renderToCanvas',
+  'renderToSVG',
+  'radii',
+  'slotCount',
+  'parsePayloadBits',
+  'toGrayscale',
+  'findCenterAndScale',
+  'scanImageData',
+  'scanCanvas',
+  'scanImage',
+  'CircleScanner'
+];
+for (const sym of expectedCjsFunctions) {
+  assert.strictEqual(typeof cjs[sym], 'function', `index.cjs should export ${sym} as function`);
+}
+assert.strictEqual(cjs.VERSION, VERSION, 'index.cjs VERSION should match index.js VERSION');
+const cjsModel = cjs.buildModel('CJS-Test', { rings: 5, density: 0.35 });
+const cjsSvg = cjs.renderToSVG(cjsModel, { style: 'loncle' });
+assert.ok(cjsSvg.startsWith('<svg '), 'index.cjs renderToSVG should produce valid SVG');
+const cjsImg = renderSyntheticCode(cjsModel, 400, 400, 0.6, 'loncle');
+const cjsScan = cjs.scanImageData(cjsImg);
+assert.strictEqual(cjsScan.ok, true);
+assert.strictEqual(cjsScan.text, 'CJS-Test');
+console.log('✓ index.cjs require() exports and roundtrip work');
+
+console.log('🎉 All Circle, LonCle, and CommonJS test cases passed cleanly!');

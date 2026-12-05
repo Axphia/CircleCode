@@ -2,7 +2,6 @@ name: Auto Release & Changelog
 
 on:
   push:
-    branches: [ main ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -10,14 +9,12 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build, Generate Changelog & Create GitHub Release
+  build:
+    name: Build & Test Release Artifacts
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository with full history
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -35,15 +32,50 @@ jobs:
       - name: Install dependencies, Build & Test
         run: |
           npm install
+          cargo test --manifest-path native/rust/Cargo.toml
           cd native/rust
-          wasm-pack build --target web --release
+          wasm-pack build --target web --release --out-dir ../../wasm
           cargo build --release
           cd ../..
-          cp native/rust/pkg/circlecode_core* wasm/
           npm run build
           npm test
           npm run test:wasm
           npm pack
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: circlecode-release-artifacts
+          path: |
+            dist/circlecode.umd.js
+            dist/circlecode.min.js
+            index.cjs
+            wasm/circlecode_core_bg.wasm
+            native/include/circlecode.h
+            native/rust/target/release/libcirclecode_core.so
+            native/rust/target/release/libcirclecode_core.a
+            *.tgz
+          if-no-files-found: error
+
+  release:
+    name: Generate Changelog & Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: circlecode-release-artifacts
 
       - name: Generate Changelog & Publish GitHub Release
         env:
@@ -156,4 +188,3 @@ jobs:
             --title "Release ${TAG}" \
             --notes-file RELEASE_NOTES.md \
             --latest
-

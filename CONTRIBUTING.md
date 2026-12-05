@@ -68,7 +68,7 @@ Before submitting code, please keep our core architectural tenets in mind:
 ## Project Directory Structure
 
 ```
-circle-code-site/
+CircleCode/
 ├── circle-code.js         # Core Barcode Generator (SVG & Canvas renderers)
 ├── circle-scanner.js      # Computer Vision Scanner Engine (Pure JavaScript)
 ├── scanner-worker.js      # Web Worker background scanning script
@@ -76,11 +76,17 @@ circle-code-site/
 ├── index.cjs              # CommonJS entry point
 ├── index.d.ts             # Complete TypeScript type definitions
 ├── index.html             # Interactive showcase & camera scanner demo
+├── dist/                  # Compiled UMD & minified browser bundles
+├── wasm/                  # Compiled Rust WebAssembly package & JS wrapper
 ├── native/
-│   └── rust/              # Rust core implementation (wasm-bindgen)
+│   ├── bindings/          # Platform FFI bindings (Flutter, Swift, Java/JNI)
+│   ├── include/           # C/C++ header (circlecode.h)
+│   └── rust/              # Rust core implementation (wasm-bindgen & C FFI)
+├── Samples/               # Sample apps (Node.js, Flutter, Swift/iOS, Android/Java, C++)
+├── web-use-demo/          # Standalone web usage demo
 ├── docs/                  # Technical documentation hub, API, Architecture & Specs
 ├── images/                # Logo assets, icons, and performance benchmark plots
-├── scripts/               # Benchmark runners and plot generators
+├── scripts/               # Build script, benchmark runners, and plot generators
 └── test/                  # Test suites (unit tests, synthetic roundtrips, WASM)
 ```
 

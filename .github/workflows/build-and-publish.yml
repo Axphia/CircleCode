@@ -3,6 +3,7 @@ name: CI & Publish
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   release:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   packages: write
   id-token: write
 
@@ -38,12 +39,13 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path native/rust/Cargo.toml
+
       - name: Compile Rust WebAssembly core
         run: |
           cd native/rust
-          wasm-pack build --target web --release
-          cd ../..
-          cp native/rust/pkg/circlecode_core* wasm/
+          wasm-pack build --target web --release --out-dir ../../wasm
 
       - name: Build UMD and minified bundles
         run: npm run build
@@ -54,22 +56,24 @@ jobs:
       - name: Run WebAssembly test suite
         run: npm run test:wasm
 
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: circlecode-build-artifacts
+          path: |
+            dist/
+            index.cjs
+            wasm/
+          if-no-files-found: error
+
   publish-github-packages:
     name: Publish to GitHub Packages
     needs: build-and-test
-    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || github.event_name == 'release'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Setup Node.js for GitHub Packages
         uses: actions/setup-node@v4
@@ -78,32 +82,20 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
           scope: '@axphia'
 
-      - name: Install dependencies & Build
-        run: |
-          npm install
-          cd native/rust
-          wasm-pack build --target web --release
-          cd ../..
-          cp native/rust/pkg/circlecode_core* wasm/
-          npm run build
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: circlecode-build-artifacts
 
       - name: Publish to GitHub Packages
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.name = '@axphia/circlecode';
-            pkg.publishConfig = { registry: 'https://npm.pkg.github.com' };
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
-          "
-          npm publish --access public || echo "Publish completed or version already exists"
+        run: npm publish --registry=https://npm.pkg.github.com --access public || echo "Publish completed or version already exists"
 
   publish-npm:
     name: Publish to NPM Registry
     needs: build-and-test
-    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || github.event_name == 'release'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -111,14 +103,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -128,16 +112,15 @@ jobs:
       - name: Upgrade npm to latest for OIDC support
         run: sudo npm install -g npm@latest
 
-      - name: Build & Publish to npm via Trusted Publisher
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: circlecode-build-artifacts
+
+      - name: Publish to npm via Trusted Publisher
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          npm install
-          cd native/rust
-          wasm-pack build --target web --release
-          cd ../..
-          cp native/rust/pkg/circlecode_core* wasm/
-          npm run build
           if [ -n "$NODE_AUTH_TOKEN" ]; then
             npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
           fi
