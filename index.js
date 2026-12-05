@@ -3,8 +3,7 @@
  * @packageDocumentation
  */
 
-// Encoder & Model
-export {
+import {
   VERSION,
   DISC_R,
   R_START,
@@ -21,11 +20,18 @@ export {
   getRuns,
   renderToCanvas,
   renderToSVG,
-  parsePayloadBits
+  modelToBits,
+  parsePayloadBits,
+  correctBitFlips,
+  finishBits,
+  orderMirroredBits,
+  otsuThreshold,
+  kmeansThreshold
 } from './circle-code.js';
 
-// Scanner & Decoder
-export {
+import {
+  fastCos,
+  fastSin,
   toGrayscale,
   sample,
   sampleRadialMin,
@@ -47,3 +53,106 @@ export {
   scanImage,
   CircleScanner
 } from './circle-scanner.js';
+
+// Encoder & Model
+export {
+  VERSION,
+  DISC_R,
+  R_START,
+  R_END,
+  CENTER_R,
+  DASH_OFF,
+  DASH_LEN,
+  xmur3,
+  mulberry32,
+  rngFrom,
+  radii,
+  slotCount,
+  buildModel,
+  getRuns,
+  renderToCanvas,
+  renderToSVG,
+  modelToBits,
+  parsePayloadBits,
+  correctBitFlips,
+  finishBits,
+  orderMirroredBits,
+  otsuThreshold,
+  kmeansThreshold
+};
+
+// Scanner & Decoder
+export {
+  fastCos,
+  fastSin,
+  toGrayscale,
+  sample,
+  sampleRadialMin,
+  median3,
+  otsuThr,
+  kmeans2,
+  parseBitsAt,
+  parseBits,
+  repairLens,
+  correctBits,
+  finderScore,
+  mirrorFinderScore,
+  tryConfig,
+  tryConfigMirrored,
+  findCenterAndScale,
+  estimateDisc,
+  scanImageData,
+  scanCanvas,
+  scanImage,
+  CircleScanner
+};
+
+const CircleCode = {
+  VERSION,
+  DISC_R,
+  R_START,
+  R_END,
+  CENTER_R,
+  DASH_OFF,
+  DASH_LEN,
+  xmur3,
+  mulberry32,
+  rngFrom,
+  radii,
+  slotCount,
+  buildModel,
+  getRuns,
+  renderToCanvas,
+  renderToSVG,
+  modelToBits,
+  parsePayloadBits,
+  correctBitFlips,
+  finishBits,
+  orderMirroredBits,
+  otsuThreshold,
+  kmeansThreshold,
+  fastCos,
+  fastSin,
+  toGrayscale,
+  sample,
+  sampleRadialMin,
+  median3,
+  otsuThr,
+  kmeans2,
+  parseBitsAt,
+  parseBits,
+  repairLens,
+  correctBits,
+  finderScore,
+  mirrorFinderScore,
+  tryConfig,
+  tryConfigMirrored,
+  findCenterAndScale,
+  estimateDisc,
+  scanImageData,
+  scanCanvas,
+  scanImage,
+  CircleScanner
+};
+
+export default CircleCode;
