@@ -569,7 +569,18 @@ function toGrayscale(imageData, mode = 'luminance') {
   const loopEnd = len << 2;
   let p = 0;
 
-  if (mode === 'red') {
+  if (mode === 'min') {
+    for (let idx = 0; idx < loopEnd; idx += 4) {
+      const a = data[idx + 3];
+      if (a === 0) {
+        g[p++] = 255;
+      } else {
+        const r = data[idx], gr = data[idx + 1], b = data[idx + 2];
+        const m = r < gr ? (r < b ? r : b) : (gr < b ? gr : b);
+        g[p++] = a < 255 ? ((m * a) + 255 * (255 - a)) / 255 : m;
+      }
+    }
+  } else if (mode === 'red') {
     for (let idx = 0; idx < loopEnd; idx += 4) {
       g[p++] = data[idx];
     }
@@ -734,6 +745,32 @@ function kmeans2(vals) {
   return { thr: (c0 + c1) * 0.5, sep: Math.abs(c1 - c0) };
 }
 
+function verifyPadBits(bits, len, text) {
+  const used = 16 + len * 8 + 8;
+  if (bits.length <= used) return true;
+  const padTotal = bits.length - used;
+  if (padTotal < 8) return true;
+  const checkCount = Math.min(96, padTotal);
+  const s = text + '#pad';
+  let h = 1779033703 ^ s.length;
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(h ^ s.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  h = Math.imul(h ^ (h >>> 16), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  let a = (h ^ (h >>> 16)) >>> 0;
+  let matches = 0;
+  for (let i = 0; i < checkCount; i++) {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const expected = (((t ^ (t >>> 14)) >>> 0) / 4294967296) > 0.5 ? 1 : 0;
+    if (bits[used + i] === expected) matches++;
+  }
+  return matches >= checkCount * 0.72;
+}
+
 // Bit & Header Parsing + Checksum Guided Error Correction
 function parseBitsAt(bits, len) {
   const maxLen = Math.floor((bits.length - 24) / 8);
@@ -764,7 +801,7 @@ function parseBitsAt(bits, len) {
   } catch (e) {
     return { ok: false, reason: 'utf8 error' };
   }
-  if (text.length < 1 || /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text)) {
+  if (text.length < 1 || /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text) || !verifyPadBits(bits, len, text)) {
     return { ok: false, reason: 'implausible text' };
   }
   return { ok: true, text, bytes, len, chk };
@@ -806,7 +843,7 @@ function correctBits(bits, conf, len, aggressive, gate) {
   if (chkDiff > 0 && (chkDiff & (chkDiff - 1)) === 0) {
     let text = '';
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes)); } catch (e) { text = ''; }
-    if (text && text.length >= 2 && !/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text)) {
+    if (text && text.length >= 2 && !/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text) && verifyPadBits(bits, len, text)) {
       return { ok: true, text, bytes, len, chk: sum, fixed: 1 };
     }
   }
@@ -1263,15 +1300,12 @@ function scanImageData(imageData, options = {}) {
       }
     }
     if (hasColor) {
-      // Red channel provides maximum contrast for purple/pink/red/magenta themes
-      const gRed = toGrayscale(imageData, 'red');
-      res = _scanGrayscaleBuffer(gRed, w, h, options);
-      if (res && res.ok) return res;
-
-      // Blue channel provides maximum contrast for yellow/orange/green themes
-      const gBlue = toGrayscale(imageData, 'blue');
-      res = _scanGrayscaleBuffer(gBlue, w, h, options);
-      if (res && res.ok) return res;
+      // min(R,G,B) turns any saturated ink (pink, red, cyan, green, amber) dark on white
+      for (const ch of ['min', 'green', 'red', 'blue']) {
+        const gCol = toGrayscale(imageData, ch);
+        res = _scanGrayscaleBuffer(gCol, w, h, options);
+        if (res && res.ok) return res;
+      }
     }
   }
 

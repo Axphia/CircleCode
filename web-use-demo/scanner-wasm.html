@@ -338,8 +338,8 @@
     }
   </style>
 
-  <!-- CircleCode library for synthetic demo generation -->
-  <script src="../dist/circlecode.min.js"></script>
+  <!-- CircleCode library (Auto-updated from NPM @latest) -->
+  <script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"></script>
 </head>
 
 <body>
@@ -550,17 +550,11 @@
       statusStat.className = 'pill scan';
     }
 
-    // --- WebAssembly Module Initialization ---
+    // --- WebAssembly Module Initialization (Auto-updated from NPM @latest) ---
     async function setupWasm() {
       try {
-        let mod;
-        try {
-          mod = await import('../wasm/circlecode_core.js');
-          await mod.default({ module_or_path: '../wasm/circlecode_core_bg.wasm' });
-        } catch (localErr) {
-          mod = await import('https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core.js');
-          await mod.default({ module_or_path: 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core_bg.wasm' });
-        }
+        const mod = await import('https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core.js');
+        await mod.default({ module_or_path: 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core_bg.wasm' });
         scan_frame_wasm = mod.scan_frame_wasm;
         wasmReady = true;
         statusStat.textContent = 'WASM READY';

@@ -505,13 +505,8 @@
     </div>
   </div>
 
-  <!-- Include CircleCode bundle (local dist with CDN fallback) -->
-  <script src="../dist/circlecode.umd.js?v=1.1.8"></script>
-  <script>
-    if (!window.CircleCode) {
-      document.write('<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/dist/circlecode.min.js"><\/script>');
-    }
-  </script>
+  <!-- Include CircleCode bundle (Auto-updated from NPM @latest) -->
+  <script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"></script>
 
   <script>
     const { CircleScanner, scanImageData, scanCanvas, buildModel, renderToCanvas, radii } = window.CircleCode;

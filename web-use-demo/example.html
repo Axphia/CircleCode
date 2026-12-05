@@ -296,13 +296,8 @@
     .status-err { background: rgba(255, 59, 48, 0.12); color: #ff3b30; }
   </style>
 
-  <!-- 1. CircleCode Production UMD Bundle (with CDN fallback) -->
-  <script src="../dist/circlecode.min.js"></script>
-  <script>
-    if (!window.CircleCode) {
-      document.write('<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/dist/circlecode.min.js"><\/script>');
-    }
-  </script>
+  <!-- 1. CircleCode Production UMD Bundle (Auto-updated from NPM @latest) -->
+  <script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"></script>
 </head>
 <body>
 
@@ -314,7 +309,7 @@
       </svg>
       CircleCode Demo
     </a>
-    <div class="cdn-badge">@axphia/circlecode@1.1.8 via CDN</div>
+    <div class="cdn-badge" id="cdnVersionBadge">@axphia/circlecode@latest via CDN</div>
   </div>
 
   <div class="container">
@@ -434,21 +429,20 @@
     const cv = document.getElementById('cv');
     const ctx = cv.getContext('2d');
 
-    // 1. Initialize WASM module with modern object parameter
+    const cdnBadge = document.getElementById('cdnVersionBadge');
+    if (cdnBadge && window.CircleCode && window.CircleCode.VERSION) {
+      cdnBadge.textContent = '@axphia/circlecode@' + window.CircleCode.VERSION + ' via CDN';
+    }
+
+    // 1. Initialize WASM module from NPM @latest package
     async function initWasm() {
       try {
-        let wasmModule;
-        try {
-          wasmModule = await import('../wasm/circlecode_core.js');
-          await wasmModule.default({ module_or_path: '../wasm/circlecode_core_bg.wasm' });
-        } catch (localErr) {
-          wasmModule = await import('https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core.js');
-          await wasmModule.default({ module_or_path: 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core_bg.wasm' });
-        }
+        const wasmModule = await import('https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core.js');
+        await wasmModule.default({ module_or_path: 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core_bg.wasm' });
         wasmEngine = wasmModule;
         wasmReady = true;
       } catch (e) {
-        console.warn('WASM fallback mode:', e);
+        console.warn('WASM load error:', e);
       }
     }
     initWasm();
@@ -587,7 +581,7 @@
       let code = '';
       if (eng === 'wasm') {
         code = `<!-- 1. Include CircleCode via CDN for Rendering -->
-<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/dist/circlecode.min.js"><\\/script>
+<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"><\\/script>
 
 <canvas id="circlecode-canvas" width="400" height="400"></canvas>
 
@@ -607,10 +601,10 @@
 
 <!-- 3. Load & Run Rust WebAssembly Scanner Engine -->
 <script type="module">
-  import init, { scan_frame_wasm } from 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core.js';
+  import init, { scan_frame_wasm } from 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core.js';
 
   // Initialize WebAssembly linear memory module
-  await init({ module_or_path: 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core_bg.wasm' });
+  await init({ module_or_path: 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core_bg.wasm' });
 
   // Decode RGBA pixels from canvas ImageData
   const canvas = document.getElementById('circlecode-canvas');
@@ -624,7 +618,7 @@
 <\\/script>`;
       } else {
         code = `<!-- 1. Include CircleCode via CDN -->
-<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/dist/circlecode.min.js"><\\/script>
+<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"><\\/script>
 
 <canvas id="circlecode-canvas" width="400" height="400"></canvas>
 

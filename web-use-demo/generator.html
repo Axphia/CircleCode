@@ -717,7 +717,7 @@
   </div>
 </div>
  
-<script src="../dist/circlecode.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"></script>
 <script>
 const { buildModel, renderToCanvas, renderToSVG, radii, slotCount, parsePayloadBits } = window.CircleCode;
 const cv = document.getElementById('cv');
@@ -760,7 +760,7 @@ function renderOptions(o){
 
 function buildJsCode(payload,o){
   const rendering = JSON.stringify(renderOptions(o), (key, value) => key === 'img' ? undefined : value, 2);
-  return `import { buildModel, renderToCanvas } from 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/circle-code.js';
+  return `import { buildModel, renderToCanvas } from 'https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/circle-code.js';
 
 const canvas = document.querySelector('#circle-code');
 if (!canvas) throw new Error('Add <canvas id="circle-code"></canvas> to the page.');

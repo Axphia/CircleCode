@@ -841,13 +841,8 @@
     }
   </style>
 
-  <!-- CircleCode Production Bundle -->
-  <script src="./dist/circlecode.min.js"></script>
-  <script>
-    if (!window.CircleCode) {
-      document.write('<script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/dist/circlecode.min.js"><\/script>');
-    }
-  </script>
+  <!-- CircleCode Production Bundle (Auto-updated from NPM @latest) -->
+  <script src="https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"></script>
 </head>
 <body>
 
@@ -870,7 +865,7 @@
       <a href="web-use-demo/scanner-wasm.html">WASM Scanner (Live)</a>
       <a href="web-use-demo/example.html">Showcase</a>
       <a href="https://github.com/Axphia/CircleCode" target="_blank" rel="noopener">GitHub</a>
-      <div class="nav-badge-pill">v1.1.8</div>
+      <div class="nav-badge-pill" id="navVersionBadge">vLatest</div>
       <a href="web-use-demo/" class="nav-btn">Launch Demos →</a>
     </div>
   </nav>
@@ -881,7 +876,7 @@
     <section class="hero">
       <div class="badge-pill">
         <span class="live-dot"></span>
-        Dual-Mode Circular Barcode Standard: Circle &amp; LonCle v1.1.8
+        <span id="heroVersionBadge">Dual-Mode Circular Barcode Standard: Circle &amp; LonCle</span>
       </div>
 
       <!-- Centerpiece 3D Floating Holographic Barcode Stage -->
@@ -1128,9 +1123,9 @@
 
       <!-- Package Install -->
       <div class="code-box-wrapper">
-        <button class="btn-copy-code" onclick="copySnippet(this, 'npm install @axphia/circlecode@1.1.8')">Copy</button>
-        <div class="code-box"># Install official v1.1.8 release via NPM
-npm install @axphia/circlecode@1.1.8</div>
+        <button class="btn-copy-code" id="btnCopyNpmInstall" onclick="copySnippet(this, 'npm install @axphia/circlecode@latest')">Copy</button>
+        <div class="code-box" id="npmInstallCodeBox"># Install latest official release via NPM
+npm install @axphia/circlecode@latest</div>
       </div>
 
       <!-- 1. Encoder -->
@@ -1185,10 +1180,10 @@ npm install @axphia/circlecode@1.1.8</div>
         <p style="font-size: 13px; color: var(--text-sec); margin-bottom: 8px;">Rust WASM decoder; measure latency and resource use on the target device:</p>
         <div class="code-box-wrapper">
           <button class="btn-copy-code" onclick="copySnippet(this)">Copy</button>
-          <div class="code-box"><span class="code-kw">import</span> init, { scan_frame_wasm } <span class="code-kw">from</span> <span class="code-str">'https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core.js'</span>;
+          <div class="code-box"><span class="code-kw">import</span> init, { scan_frame_wasm } <span class="code-kw">from</span> <span class="code-str">'https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core.js'</span>;
 
 <span class="code-comment">// 1. Initialize WebAssembly core</span>
-<span class="code-kw">await</span> <span class="code-fn">init</span>({ module_or_path: <span class="code-str">'https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/wasm/circlecode_core_bg.wasm'</span> });
+<span class="code-kw">await</span> <span class="code-fn">init</span>({ module_or_path: <span class="code-str">'https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/wasm/circlecode_core_bg.wasm'</span> });
 
 <span class="code-comment">// 2. Decode an RGBA camera frame</span>
 <span class="code-kw">const</span> result = <span class="code-fn">scan_frame_wasm</span>(rgbaPixelData, 400, 400, <span class="code-kw">true</span>);
@@ -1204,7 +1199,7 @@ npm install @axphia/circlecode@1.1.8</div>
         <p style="font-size: 13px; color: var(--text-sec); margin-bottom: 8px;">Include directly via script tag in vanilla HTML:</p>
         <div class="code-box-wrapper">
           <button class="btn-copy-code" onclick="copySnippet(this)">Copy</button>
-          <div class="code-box">&lt;script src=<span class="code-str">"https://cdn.jsdelivr.net/npm/@axphia/circlecode@1.1.8/dist/circlecode.min.js"</span>&gt;&lt;/script&gt;
+          <div class="code-box">&lt;script src=<span class="code-str">"https://cdn.jsdelivr.net/npm/@axphia/circlecode@latest/dist/circlecode.min.js"</span>&gt;&lt;/script&gt;
 &lt;script&gt;
   <span class="code-kw">const</span> { buildModel, renderToCanvas, scanCanvas } = window.CircleCode;
 &lt;/script&gt;</div>
@@ -1488,6 +1483,17 @@ npm install @axphia/circlecode@1.1.8</div>
         alert('Copied to clipboard');
       }
     };
+
+    // Sync live package version across UI badges
+    if (window.CircleCode && window.CircleCode.VERSION) {
+      const liveVer = window.CircleCode.VERSION;
+      const navBadge = document.getElementById('navVersionBadge');
+      const heroBadge = document.getElementById('heroVersionBadge');
+      const npmBox = document.getElementById('npmInstallCodeBox');
+      if (navBadge) navBadge.textContent = 'v' + liveVer;
+      if (heroBadge) heroBadge.textContent = 'Dual-Mode Circular Barcode Standard: Circle & LonCle v' + liveVer;
+      if (npmBox) npmBox.textContent = '# Install latest official release (v' + liveVer + ') via NPM\nnpm install @axphia/circlecode@latest';
+    }
 
     // Start hero animation
     initHeroModel();

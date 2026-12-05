@@ -22,7 +22,6 @@ pub struct ScanResult {
     pub reason: Option<String>,
 }
 
-
 #[derive(Clone, Debug)]
 struct ParsedBits {
     text: String,
@@ -35,7 +34,7 @@ struct ParsedBits {
 // Deterministic PRNG & Encoder (100% bit-identical to circle-code.js)
 // =============================================================================
 
-fn xmur3_seed(s: &str) -> u32 {
+pub(crate) fn xmur3_seed(s: &str) -> u32 {
     let utf16: Vec<u16> = s.encode_utf16().collect();
     let mut h: u32 = 1779033703u32 ^ (utf16.len() as u32);
     for &ch in &utf16 {
@@ -47,21 +46,45 @@ fn xmur3_seed(s: &str) -> u32 {
     h ^ (h >> 16)
 }
 
-struct Mulberry32 {
+pub(crate) struct Mulberry32 {
     a: u32,
 }
 
 impl Mulberry32 {
-    fn new(seed: u32) -> Self {
+    pub(crate) fn new(seed: u32) -> Self {
         Self { a: seed }
     }
 
-    fn next_f64(&mut self) -> f64 {
+    pub(crate) fn next_f64(&mut self) -> f64 {
         self.a = self.a.wrapping_add(0x6D2B79F5);
         let mut t = (self.a ^ (self.a >> 15)).wrapping_mul(1 | self.a);
         t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
         ((t ^ (t >> 14)) as f64) / 4294967296.0
     }
+}
+
+/// Verifies that deterministic `#pad` bits after the checksum match `Mulberry32(xmur3(text + "#pad"))`.
+/// Eliminates 1-byte / short-payload checksum collisions (e.g. `"0"`) when subsampling higher-ring codes.
+fn verify_pad_bits(bits: &[u8], len: usize, text: &str) -> bool {
+    let used = 16 + len * 8 + 8;
+    if bits.len() <= used {
+        return true;
+    }
+    let pad_total = bits.len() - used;
+    if pad_total < 8 {
+        return true;
+    }
+    let check_count = pad_total.min(96);
+    let mut rng = Mulberry32::new(xmur3_seed(&format!("{}#pad", text)));
+    let mut matches = 0usize;
+    for i in 0..check_count {
+        let expected = if rng.next_f64() > 0.5 { 1u8 } else { 0u8 };
+        if bits[used + i] == expected {
+            matches += 1;
+        }
+    }
+    // Random false-positive matches ~50%; genuine codes match ~85-100% even under camera noise
+    (matches as f32) >= (check_count as f32) * 0.72
 }
 
 fn escape_xml(val: &str) -> String {
@@ -271,20 +294,35 @@ pub fn sample(
     aspect: f32,
     tilt: f32,
 ) -> f32 {
-    let mut xr = r * ang.cos();
-    let mut yr = r * ang.sin();
-
-    if aspect != 1.0 {
-        let cos_t = tilt.cos();
-        let sin_t = tilt.sin();
-        let u = xr * cos_t + yr * sin_t;
-        let v = (-xr * sin_t + yr * cos_t) * aspect;
-        xr = u * cos_t - v * sin_t;
-        yr = u * sin_t + v * cos_t;
+    let mut xr = 0.0;
+    let mut yr = 0.0;
+    if r != 0.0 {
+        xr = r * ang.cos();
+        yr = r * ang.sin();
+        if aspect != 1.0 {
+            let cos_t = tilt.cos();
+            let sin_t = tilt.sin();
+            let u = xr * cos_t + yr * sin_t;
+            let v = (-xr * sin_t + yr * cos_t) * aspect;
+            xr = u * cos_t - v * sin_t;
+            yr = u * sin_t + v * cos_t;
+        }
     }
 
     let x = (cx + xr).round() as isize;
     let y = (cy + yr).round() as isize;
+
+    if x >= 1 && y >= 1 && (x as usize) < w.saturating_sub(1) && (y as usize) < h.saturating_sub(1) {
+        let ux = x as usize;
+        let uy = y as usize;
+        let r0 = (uy - 1) * w + (ux - 1);
+        let r1 = uy * w + (ux - 1);
+        let r2 = (uy + 1) * w + (ux - 1);
+        return (g[r0] + g[r0 + 1] + g[r0 + 2]
+            + g[r1] + g[r1 + 1] + g[r1 + 2]
+            + g[r2] + g[r2 + 1] + g[r2 + 2])
+            / 9.0;
+    }
 
     let mut sum = 0.0;
     let mut count = 0;
@@ -342,31 +380,42 @@ pub fn median3(
     tilt: f32,
 ) -> f32 {
     let off = slot * 0.14;
-    let mut a = [
-        sample_radial_min(g, w, h, cx, cy, r, ang - off, scale, aspect, tilt),
-        sample_radial_min(g, w, h, cx, cy, r, ang, scale, aspect, tilt),
-        sample_radial_min(g, w, h, cx, cy, r, ang + off, scale, aspect, tilt),
-    ];
-    a.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-    a[1]
+    let a0 = sample_radial_min(g, w, h, cx, cy, r, ang - off, scale, aspect, tilt);
+    let a1 = sample_radial_min(g, w, h, cx, cy, r, ang, scale, aspect, tilt);
+    let a2 = sample_radial_min(g, w, h, cx, cy, r, ang + off, scale, aspect, tilt);
+    if a0 > a1 {
+        if a1 > a2 {
+            a1
+        } else if a0 > a2 {
+            a2
+        } else {
+            a0
+        }
+    } else if a0 > a2 {
+        a0
+    } else if a1 > a2 {
+        a2
+    } else {
+        a1
+    }
 }
 
 pub fn otsu_thr(vals: &[f32]) -> (f32, f32) {
     let mut hist = [0usize; 256];
     for &v in vals {
-        let bin = (v.round() as usize).min(255);
+        let bin = (v.round().max(0.0) as usize).min(255);
         hist[bin] += 1;
     }
     let total = vals.len();
-    let mut sum = 0.0f32;
-    for (i, &count) in hist.iter().enumerate() {
-        sum += (i as f32) * (count as f32);
+    let mut sum = 0.0;
+    for (i, &c) in hist.iter().enumerate() {
+        sum += (i as f32) * (c as f32);
     }
 
-    let mut sum_b = 0.0f32;
-    let mut w_b = 0usize;
-    let mut best = -1.0f32;
-    let mut thr = 128usize;
+    let mut sum_b = 0.0;
+    let mut w_b = 0;
+    let mut best = -1.0;
+    let mut thr = 128;
 
     for t in 0..256 {
         w_b += hist[t];
@@ -459,10 +508,20 @@ pub fn kmeans2(vals: &[f32]) -> (f32, f32) {
     ((c0 + c1) / 2.0, (c1 - c0).abs())
 }
 
-fn parse_bits_at(bits: &[u8], len: usize) -> Option<ParsedBits> {
+fn is_plausible_text(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    !text.chars().any(|c| {
+        let u = c as u32;
+        (u <= 0x08) || u == 0x0B || u == 0x0C || (0x0E..=0x1F).contains(&u) || u == 0x7F
+    })
+}
+
+fn parse_bits_at(bits: &[u8], len: usize) -> Result<ParsedBits, bool> {
     let max_len = (bits.len().saturating_sub(24)) / 8;
     if len < 1 || len > max_len || 16 + len * 8 + 8 > bits.len() {
-        return None;
+        return Err(false);
     }
 
     let mut bytes = Vec::with_capacity(len);
@@ -472,7 +531,7 @@ fn parse_bits_at(bits: &[u8], len: usize) -> Option<ParsedBits> {
             b = (b << 1) | bits[16 + q * 8 + i];
         }
         if (b < 32 && b != 9 && b != 10 && b != 13) || b == 127 {
-            return None;
+            return Err(false);
         }
         bytes.push(b);
     }
@@ -488,12 +547,12 @@ fn parse_bits_at(bits: &[u8], len: usize) -> Option<ParsedBits> {
     }
 
     if sum != chk {
-        return None;
+        return Err(true); // checksum mismatch -> candidate for error correction
     }
 
     if let Ok(text) = String::from_utf8(bytes.clone()) {
-        if !text.is_empty() {
-            return Some(ParsedBits {
+        if is_plausible_text(&text) && verify_pad_bits(bits, len, &text) {
+            return Ok(ParsedBits {
                 text,
                 bytes,
                 len,
@@ -501,18 +560,7 @@ fn parse_bits_at(bits: &[u8], len: usize) -> Option<ParsedBits> {
             });
         }
     }
-    None
-}
-
-fn parse_bits(bits: &[u8]) -> Option<ParsedBits> {
-    if bits.len() < 24 {
-        return None;
-    }
-    let mut len = 0usize;
-    for i in 0..16 {
-        len = (len << 1) | (bits[i] as usize);
-    }
-    parse_bits_at(bits, len)
+    Err(false)
 }
 
 fn correct_bits(
@@ -551,6 +599,33 @@ fn correct_bits(
         sum = sum.wrapping_add(b);
     }
 
+    // 1. Single-bit flip in the checksum byte itself
+    let chk_diff = sum ^ chk;
+    if chk_diff > 0 && (chk_diff & (chk_diff - 1)) == 0 {
+        let has_ctrl = bytes
+            .iter()
+            .any(|&b| (b < 32 && b != 9 && b != 10 && b != 13) || b == 127);
+        if !has_ctrl {
+            if let Ok(text) = String::from_utf8(bytes.clone()) {
+                if text.chars().count() >= 2
+                    && is_plausible_text(&text)
+                    && verify_pad_bits(bits, len, &text)
+                {
+                    return Some((
+                        ParsedBits {
+                            text,
+                            bytes,
+                            len,
+                            chk: sum,
+                        },
+                        1,
+                    ));
+                }
+            }
+        }
+    }
+
+    // 2. Single-bit payload flip matching exact mathematical weight
     let diff_plus = sum.wrapping_sub(chk);
     let diff_minus = chk.wrapping_sub(sum);
     let weak = &order[..16.min(order.len())];
@@ -562,12 +637,13 @@ fn correct_bits(
         if (cur_bit == 1 && diff_plus == weight) || (cur_bit == 0 && diff_minus == weight) {
             let mut t = bits.to_vec();
             t[i] ^= 1;
-            if let Some(r) = parse_bits_at(&t, len) {
+            if let Ok(r) = parse_bits_at(&t, len) {
                 return Some((r, 1));
             }
         }
     }
 
+    // 3. Two-bit payload flips if aggressive & high contrast
     if aggressive && len >= 4 && sep > 12.0 && f_mean < 145.0 {
         let target_delta = (chk.wrapping_sub(sum)) as i32;
         let pool = &order[..8.min(order.len())];
@@ -581,7 +657,7 @@ fn correct_bits(
                     let mut t = bits.to_vec();
                     t[ia] ^= 1;
                     t[ib] ^= 1;
-                    if let Some(r) = parse_bits_at(&t, len) {
+                    if let Ok(r) = parse_bits_at(&t, len) {
                         return Some((r, 2));
                     }
                 }
@@ -589,6 +665,65 @@ fn correct_bits(
         }
     }
 
+    None
+}
+
+fn repair_lens(header16: &[u8], cap_bits: usize) -> Vec<usize> {
+    let max = 120.min(cap_bits.saturating_sub(24) / 8);
+    let mut out = Vec::new();
+    let mut push = |l: usize| {
+        if l >= 2 && l <= max && !out.contains(&l) {
+            out.push(l);
+        }
+    };
+    let mut base = 0usize;
+    for i in 0..16 {
+        base = (base << 1) | (header16[i] as usize);
+    }
+    push(base);
+    for f in 0..16 {
+        let mut l = 0usize;
+        for i in 0..16 {
+            let b = if i == f { header16[i] ^ 1 } else { header16[i] };
+            l = (l << 1) | (b as usize);
+        }
+        push(l);
+    }
+    out
+}
+
+fn finish_bits(
+    bits: &[u8],
+    conf: &[f32],
+    aggressive: bool,
+    sep: f32,
+    f_mean: f32,
+) -> Option<(ParsedBits, usize)> {
+    if bits.len() < 24 {
+        return None;
+    }
+    let mut len = 0usize;
+    for i in 0..16 {
+        len = (len << 1) | (bits[i] as usize);
+    }
+    let max_len = (bits.len() - 24) / 8;
+    if len >= 1 && len <= max_len && 16 + len * 8 + 8 <= bits.len() {
+        match parse_bits_at(bits, len) {
+            Ok(parsed) => return Some((parsed, 0)),
+            Err(true) => {
+                if let Some(res) = correct_bits(bits, conf, len, aggressive, sep, f_mean) {
+                    return Some(res);
+                }
+            }
+            Err(false) => {}
+        }
+    } else if aggressive && f_mean < 60.0 && sep > 35.0 {
+        for cand_len in repair_lens(&bits[0..16], bits.len()) {
+            if let Ok(parsed) = parse_bits_at(bits, cand_len) {
+                return Some((parsed, 1));
+            }
+        }
+    }
     None
 }
 
@@ -615,6 +750,12 @@ pub fn finder_score(
     s / (rs.len() as f32)
 }
 
+#[derive(Clone)]
+struct CandidateHit {
+    res: ScanResult,
+    f_mean: f32,
+}
+
 pub fn try_config(
     g: &[f32],
     w: usize,
@@ -629,6 +770,24 @@ pub fn try_config(
     aspect: f32,
     tilt: f32,
 ) -> Option<ScanResult> {
+    try_config_scored(g, w, h, cx, cy, scale, k, density, rot, aggressive, aspect, tilt)
+        .map(|c| c.res)
+}
+
+fn try_config_scored(
+    g: &[f32],
+    w: usize,
+    h: usize,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    k: usize,
+    density: f32,
+    rot: f32,
+    aggressive: bool,
+    aspect: f32,
+    tilt: f32,
+) -> Option<CandidateHit> {
     let rs = radii(k);
     let ns: Vec<usize> = rs.iter().map(|&r| slot_count(r, density)).collect();
     let mut finder_lum = Vec::with_capacity(k);
@@ -658,7 +817,11 @@ pub fn try_config(
     }
 
     let f_mean = finder_lum.iter().sum::<f32>() / (finder_lum.len() as f32);
-    if f_mean > 215.0 || f_mean > km_thr + 15.0 {
+    if f_mean > 165.0 || f_mean > km_thr + 5.0 {
+        return None;
+    }
+    let dark_finders = finder_lum.iter().filter(|&&v| v <= km_thr + 18.0).count();
+    if dark_finders < 2.max(k.saturating_sub(1)) {
         return None;
     }
 
@@ -685,8 +848,10 @@ pub fn try_config(
         }
     }
 
-    if let Some(parsed) = parse_bits(&bits) {
-        return Some(ScanResult {
+    let (parsed, fixed) = finish_bits(&bits, &conf, aggressive, km_sep, f_mean)?;
+
+    Some(CandidateHit {
+        res: ScanResult {
             ok: true,
             text: Some(parsed.text),
             bytes: Some(parsed.bytes),
@@ -696,37 +861,20 @@ pub fn try_config(
             density,
             rot,
             sep: km_sep,
-            fixed: 0,
+            fixed,
             reason: None,
-        });
-    }
-
-    if bits.len() >= 24 {
-        let mut len = 0usize;
-        for i in 0..16 {
-            len = (len << 1) | (bits[i] as usize);
-        }
-        if let Some((corrected, fixed)) = correct_bits(&bits, &conf, len, aggressive, km_sep, f_mean) {
-            return Some(ScanResult {
-                ok: true,
-                text: Some(corrected.text),
-                bytes: Some(corrected.bytes),
-                len: corrected.len,
-                chk: corrected.chk,
-                rings: k,
-                density,
-                rot,
-                sep: km_sep,
-                fixed,
-                reason: None,
-            });
-        }
-    }
-
-    None
+        },
+        f_mean,
+    })
 }
 
 pub fn to_grayscale(rgba: &[u8], len: usize) -> Vec<f32> {
+    to_channel_grayscale(rgba, len, 0)
+}
+
+/// mode: 0 = luminance, 1 = min(R,G,B) chroma contrast (turns pink/red/blue/green/orange ink dark!),
+///       2 = green channel, 3 = red channel, 4 = blue channel
+fn to_channel_grayscale(rgba: &[u8], len: usize, mode: u8) -> Vec<f32> {
     let mut g = Vec::with_capacity(len);
     for i in 0..len {
         let idx = i * 4;
@@ -734,107 +882,406 @@ pub fn to_grayscale(rgba: &[u8], len: usize) -> Vec<f32> {
         if a == 0.0 {
             g.push(255.0);
         } else {
-            let lum = rgba[idx] as f32 * 0.299 + rgba[idx + 1] as f32 * 0.587 + rgba[idx + 2] as f32 * 0.114;
+            let r = rgba[idx] as f32;
+            let gr = rgba[idx + 1] as f32;
+            let b = rgba[idx + 2] as f32;
+            let v = match mode {
+                1 => r.min(gr).min(b),
+                2 => gr,
+                3 => r,
+                4 => b,
+                _ => r * 0.299 + gr * 0.587 + b * 0.114,
+            };
             if a < 255.0 {
-                g.push((lum * a + 255.0 * (255.0 - a)) / 255.0);
+                g.push((v * a + 255.0 * (255.0 - a)) / 255.0);
             } else {
-                g.push(lum);
+                g.push(v);
             }
         }
     }
     g
 }
 
+fn has_color_saturation(rgba: &[u8]) -> bool {
+    let step = 4 * (rgba.len() / (128 * 4)).max(1);
+    let mut i = 0;
+    while i + 3 < rgba.len() {
+        let r = rgba[i] as i32;
+        let g = rgba[i + 1] as i32;
+        let b = rgba[i + 2] as i32;
+        if (r - g).abs() > 25 || (r - b).abs() > 25 {
+            return true;
+        }
+        i += step;
+    }
+    false
+}
+
+/// Finds the center black badge and refines `(cx, cy, r)` via 24-ray Kasa algebraic circle fitting
+/// (immune to white text/icons inside the center badge and accurate to sub-pixel radius).
 pub fn find_center(g: &[f32], w: usize, h: usize) -> Option<(f32, f32, f32)> {
-    let mut best_score = 0.0f32;
-    let mut best_in_mean = 0.0f32;
-    let mut best_out_mean = 0.0f32;
+    let mut best_score = -1.0f32;
     let mut best = None;
 
-    let step = 6;
     let min_dim = w.min(h);
+    if min_dim < 56 {
+        return None;
+    }
+    let step = (min_dim / 80).clamp(4, 12);
+    let min_badge_r = ((min_dim as f32 * 0.025).floor() as usize).max(10);
+    let max_badge_r = (min_dim as f32 * 0.35).floor() as usize;
 
     for y in (24..h.saturating_sub(24)).step_by(step) {
         for x in (24..w.saturating_sub(24)).step_by(step) {
-            for r_int in (12..min_dim / 3).step_by(4) {
+            let mut r_int = min_badge_r;
+            while r_int <= max_badge_r {
                 let r = r_int as f32;
                 let gap_r = 1.15 * r;
                 let x_f = x as f32;
                 let y_f = y as f32;
-                if x_f - gap_r < 2.0 || y_f - gap_r < 2.0 || x_f + gap_r >= (w as f32) - 2.0 || y_f + gap_r >= (h as f32) - 2.0 {
-                    continue;
-                }
+                if x_f - gap_r >= 2.0
+                    && y_f - gap_r >= 2.0
+                    && x_f + gap_r < (w as f32) - 2.0
+                    && y_f + gap_r < (h as f32) - 2.0
+                {
+                    let in4 = sample(g, w, h, x_f, y_f, 0.80 * r, 0.0, 1.0, 0.0)
+                        + sample(g, w, h, x_f, y_f, 0.80 * r, std::f32::consts::FRAC_PI_2, 1.0, 0.0)
+                        + sample(g, w, h, x_f, y_f, 0.80 * r, std::f32::consts::PI, 1.0, 0.0)
+                        + sample(g, w, h, x_f, y_f, 0.80 * r, std::f32::consts::PI * 1.5, 1.0, 0.0);
 
-                let in4 = sample(g, w, h, x_f, y_f, 0.80 * r, 0.0, 1.0, 0.0) +
-                          sample(g, w, h, x_f, y_f, 0.80 * r, std::f32::consts::FRAC_PI_2, 1.0, 0.0) +
-                          sample(g, w, h, x_f, y_f, 0.80 * r, std::f32::consts::PI, 1.0, 0.0) +
-                          sample(g, w, h, x_f, y_f, 0.80 * r, std::f32::consts::PI * 1.5, 1.0, 0.0);
-                if in4 > 4.0 * 165.0 {
-                    continue;
-                }
+                    if in4 <= 4.0 * 165.0 {
+                        let mut in_sum = in4;
+                        for a in [1, 3, 5, 7] {
+                            let th = (a as f32) * std::f32::consts::PI / 4.0;
+                            in_sum += sample(g, w, h, x_f, y_f, 0.80 * r, th, 1.0, 0.0);
+                        }
 
-                let mut in_sum = in4;
-                for a in [1, 3, 5, 7] {
-                    let th = (a as f32) * std::f32::consts::PI / 4.0;
-                    in_sum += sample(g, w, h, x_f, y_f, 0.80 * r, th, 1.0, 0.0);
-                }
+                        let mut out_sum = 0.0;
+                        for a in 0..8 {
+                            let th = (a as f32) * std::f32::consts::PI / 4.0;
+                            out_sum += sample(g, w, h, x_f, y_f, 1.12 * r, th, 1.0, 0.0);
+                        }
 
-                let mut out_sum = 0.0;
-                for a in 0..8 {
-                    let th = (a as f32) * std::f32::consts::PI / 4.0;
-                    out_sum += sample(g, w, h, x_f, y_f, 1.12 * r, th, 1.0, 0.0);
-                }
+                        let in_mean = in_sum / 8.0;
+                        let out_mean = out_sum / 8.0;
+                        let diff = out_mean - in_mean;
 
-                let in_mean = in_sum / 8.0;
-                let out_mean = out_sum / 8.0;
-                let diff = out_mean - in_mean;
-
-                if diff > best_score && diff > 18.0 && out_mean > in_mean * 1.15 && in_mean < 165.0 {
-                    best_score = diff;
-                    best_in_mean = in_mean;
-                    best_out_mean = out_mean;
-                    best = Some((x_f, y_f, r));
+                        if diff > best_score && diff > 18.0 && out_mean > in_mean * 1.15 && in_mean < 165.0 {
+                            best_score = diff;
+                            best = Some((x_f, y_f, r));
+                        }
+                    }
                 }
+                r_int += 4;
             }
         }
     }
 
     if let Some((rough_x, rough_y, rough_r)) = best {
-        let mut sum_x = 0.0;
-        let mut sum_y = 0.0;
-        let mut count = 0;
-        let thr = best_in_mean + (best_out_mean - best_in_mean) * 0.45;
-        let r_min = rough_r * 0.55;
-        let r_max = rough_r * 1.05;
-        let r_min2 = r_min * r_min;
-        let r_max2 = r_max * r_max;
+        let num_rays = 24usize;
+        let r_start = rough_r * 0.72;
+        let r_end = rough_r * 1.35;
+        let r_step = 0.5f32.max(rough_r * 0.02);
+        let mut edge_pts: Vec<(f64, f64)> = Vec::with_capacity(num_rays);
 
-        let r_limit = r_max.ceil() as isize;
-        for dy in -r_limit..=r_limit {
-            for dx in -r_limit..=r_limit {
-                let d2 = (dx * dx + dy * dy) as f32;
-                if d2 >= r_min2 && d2 <= r_max2 {
-                    let xi = (rough_x.round() as isize) + dx;
-                    let yi = (rough_y.round() as isize) + dy;
-                    if xi >= 0 && yi >= 0 && (xi as usize) < w && (yi as usize) < h {
-                        if g[(yi as usize) * w + (xi as usize)] < thr {
-                            sum_x += xi as f32;
-                            sum_y += yi as f32;
-                            count += 1;
+        for i in 0..num_rays {
+            let ang = (i as f32) * 2.0 * std::f32::consts::PI / (num_rays as f32);
+            let cos_a = ang.cos();
+            let sin_a = ang.sin();
+            let mut max_grad = -1.0f32;
+            let mut best_r = rough_r;
+
+            let mut r = r_start;
+            while r <= r_end {
+                let r_in = r - 2.0;
+                let r_out = r + 2.0;
+                let x_in = (rough_x + r_in * cos_a + 0.5).floor() as isize;
+                let y_in = (rough_y + r_in * sin_a + 0.5).floor() as isize;
+                let x_out = (rough_x + r_out * cos_a + 0.5).floor() as isize;
+                let y_out = (rough_y + r_out * sin_a + 0.5).floor() as isize;
+
+                if x_in >= 0
+                    && y_in >= 0
+                    && x_out >= 0
+                    && y_out >= 0
+                    && (x_in as usize) < w
+                    && (y_in as usize) < h
+                    && (x_out as usize) < w
+                    && (y_out as usize) < h
+                {
+                    let grad = g[(y_out as usize) * w + (x_out as usize)]
+                        - g[(y_in as usize) * w + (x_in as usize)];
+                    if grad > max_grad {
+                        max_grad = grad;
+                        best_r = r;
+                    }
+                }
+                r += r_step;
+            }
+            if max_grad > 20.0 {
+                edge_pts.push((
+                    (rough_x + best_r * cos_a) as f64,
+                    (rough_y + best_r * sin_a) as f64,
+                ));
+            }
+        }
+
+        if edge_pts.len() >= 8 {
+            let n = edge_pts.len() as f64;
+            let (mut sx, mut sy, mut sx2, mut sy2, mut sxy, mut sz, mut sxz, mut syz) =
+                (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for &(px, py) in &edge_pts {
+                let pz = px * px + py * py;
+                sx += px;
+                sy += py;
+                sx2 += px * px;
+                sy2 += py * py;
+                sxy += px * py;
+                sz += pz;
+                sxz += px * pz;
+                syz += py * pz;
+            }
+            let a = sx2;
+            let b = sxy;
+            let c = sx;
+            let d = sxy;
+            let e = sy2;
+            let f = sy;
+            let g_ = sx;
+            let h_ = sy;
+            let i_ = n;
+            let det = a * (e * i_ - f * h_) - b * (d * i_ - f * g_) + c * (d * h_ - e * g_);
+            if det.abs() > 1e-5 {
+                let inv00 = (e * i_ - f * h_) / det;
+                let inv01 = (c * h_ - b * i_) / det;
+                let inv02 = (b * f - c * e) / det;
+                let inv10 = (f * g_ - d * i_) / det;
+                let inv11 = (a * i_ - c * g_) / det;
+                let inv12 = (c * d - a * f) / det;
+
+                let fit_xc = ((inv00 * sxz + inv01 * syz + inv02 * sz) * 0.5) as f32;
+                let fit_yc = ((inv10 * sxz + inv11 * syz + inv12 * sz) * 0.5) as f32;
+                let mut r_sum = 0.0f32;
+                for &(px, py) in &edge_pts {
+                    r_sum += (px as f32 - fit_xc).hypot(py as f32 - fit_yc);
+                }
+                let fit_r = r_sum / (edge_pts.len() as f32);
+                if (fit_xc - rough_x).hypot(fit_yc - rough_y) < rough_r * 0.35
+                    && fit_r > 8.0
+                    && fit_r < (min_dim as f32) * 0.4
+                {
+                    return Some((fit_xc, fit_yc, fit_r));
+                }
+            }
+        }
+    }
+
+    best
+}
+
+fn estimate_disc(g: &[f32], w: usize, h: usize, cx: f32, cy: f32) -> Option<f32> {
+    let max_r = ((w.min(h) / 2) as isize) - 2;
+    if max_r <= 20 {
+        return None;
+    }
+    let mut edges = Vec::with_capacity(8);
+    for a in 0..8 {
+        let th = (a as f32) * std::f32::consts::PI / 4.0;
+        let mut prev: Option<f32> = None;
+        let mut max_g = -1.0f32;
+        let mut edge = -1.0f32;
+        let mut r = max_r;
+        while r >= 20 {
+            let v = sample(g, w, h, cx, cy, r as f32, th, 1.0, 0.0);
+            if let Some(pv) = prev {
+                let gr = (v - pv).abs();
+                if gr > max_g {
+                    max_g = gr;
+                    edge = r as f32;
+                }
+            }
+            prev = Some(v);
+            r -= 2;
+        }
+        if max_g > 50.0 {
+            edges.push(edge);
+        }
+    }
+    if edges.len() < 5 {
+        return None;
+    }
+    edges.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
+    let med = edges[edges.len() / 2];
+    if edges.iter().filter(|&&e| (e - med).abs() < med * 0.15).count() < 5 {
+        return None;
+    }
+    Some(med / DISC_R)
+}
+
+fn scan_grayscale_buffer(g: &[f32], w: usize, h: usize, aggressive: bool) -> Option<ScanResult> {
+    let (cx, cy, scales): (f32, f32, Vec<f32>) = if let Some((bx, by, br)) = find_center(g, w, h) {
+        let base = br / CENTER_R;
+        (
+            bx,
+            by,
+            [1.0, 0.98, 1.02, 0.95, 1.05, 0.91, 1.09, 0.85, 1.15]
+                .iter()
+                .map(|&f| base * f)
+                .collect(),
+        )
+    } else {
+        let cx0 = w as f32 / 2.0;
+        let cy0 = h as f32 / 2.0;
+        if let Some(est) = estimate_disc(g, w, h, cx0, cy0) {
+            (
+                cx0,
+                cy0,
+                [1.0, 0.98, 1.02, 0.94, 1.06, 0.88, 1.12]
+                    .iter()
+                    .map(|&f| est * f)
+                    .collect(),
+            )
+        } else {
+            let base = (w.min(h) as f32) / 400.0;
+            (
+                cx0,
+                cy0,
+                [1.0, 0.94, 1.06, 0.86, 1.14, 0.76, 1.24]
+                    .iter()
+                    .map(|&f| base * f)
+                    .collect(),
+            )
+        }
+    };
+
+    let all_rings = [5usize, 6, 7, 8, 9, 10, 11, 12, 4, 13, 14, 3];
+    let mut cfgs = Vec::with_capacity(scales.len() * all_rings.len() * 2);
+    for &sc in &scales {
+        for &k in &all_rings {
+            cfgs.push((sc, k, 0.35f32));
+        }
+    }
+    for &sc in &scales {
+        for &k in &all_rings {
+            cfgs.push((sc, k, 0.37f32));
+        }
+    }
+
+    let mut best_clean: Option<CandidateHit> = None;
+    let mut best_corrected: Option<CandidateHit> = None;
+
+    const NUM_STEPS: usize = 200; // 1.8° step
+    let step_rad = (std::f32::consts::PI * 2.0) / (NUM_STEPS as f32);
+    let mut cands_rot = [0.0f32; NUM_STEPS];
+    let mut cands_score = [0.0f32; NUM_STEPS];
+    let mut cands_idx = [0usize; NUM_STEPS];
+
+    for &(sc, k, d) in &cfgs {
+        let mut best_local_s = 1e9f32;
+        for step in 0..NUM_STEPS {
+            let rot = (step as f32) * step_rad;
+            let s = finder_score(g, w, h, cx, cy, sc, k, d, rot, 1.0, 0.0);
+            cands_rot[step] = rot;
+            cands_score[step] = s;
+            cands_idx[step] = step;
+            if s < best_local_s {
+                best_local_s = s;
+            }
+        }
+
+        if best_local_s > 195.0 {
+            continue;
+        }
+
+        // Partial selection sort for top-4 finder candidates
+        for top in 0..4 {
+            let mut min_pos = top;
+            let mut min_score = cands_score[cands_idx[top]];
+            for scan in (top + 1)..NUM_STEPS {
+                let sv = cands_score[cands_idx[scan]];
+                if sv < min_score {
+                    min_score = sv;
+                    min_pos = scan;
+                }
+            }
+            cands_idx.swap(top, min_pos);
+        }
+
+        for c_idx in 0..4 {
+            let cand_rot = cands_rot[cands_idx[c_idx]];
+            for off in [0.0f32, 0.6, -0.6, 1.2, -1.2] {
+                let rot = cand_rot + off * (std::f32::consts::PI / 180.0);
+                if let Some(hit) = try_config_scored(g, w, h, cx, cy, sc, k, d, rot, aggressive, 1.0, 0.0) {
+                    let score = hit.res.sep - hit.f_mean;
+                    if hit.res.fixed == 0 {
+                        let replace = match &best_clean {
+                            None => true,
+                            Some(prev) => score > (prev.res.sep - prev.f_mean),
+                        };
+                        if replace {
+                            best_clean = Some(hit);
+                        }
+                        break;
+                    } else {
+                        let replace = match &best_corrected {
+                            None => true,
+                            Some(prev) => score > (prev.res.sep - prev.f_mean),
+                        };
+                        if replace {
+                            best_corrected = Some(hit);
+                        }
+                    }
+                }
+            }
+            if best_clean.is_some() {
+                break;
+            }
+        }
+        if best_clean.is_some() {
+            break;
+        }
+    }
+
+    if let Some(clean) = best_clean {
+        return Some(clean.res);
+    }
+    if let Some(corr) = best_corrected {
+        return Some(corr.res);
+    }
+
+    // Perspective tilt recovery for angled mobile cameras (15° to 30° tilt)
+    if aggressive {
+        for aspect in [0.91f32, 0.84f32] {
+            for tilt in [
+                0.0f32,
+                std::f32::consts::FRAC_PI_4,
+                std::f32::consts::FRAC_PI_2,
+                3.0 * std::f32::consts::FRAC_PI_4,
+            ] {
+                for &(sc, k, d) in cfgs.iter().take(12) {
+                    let mut cands: Vec<(f32, f32)> = (0..100)
+                        .map(|i| {
+                            let rot = (i as f32) * 3.6 * std::f32::consts::PI / 180.0;
+                            (rot, finder_score(g, w, h, cx, cy, sc, k, d, rot, aspect, tilt))
+                        })
+                        .collect();
+                    cands.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                    if cands[0].1 > 185.0 {
+                        continue;
+                    }
+                    for &(rot, _) in cands.iter().take(2) {
+                        if let Some(hit) =
+                            try_config_scored(g, w, h, cx, cy, sc, k, d, rot, aggressive, aspect, tilt)
+                        {
+                            return Some(hit.res);
                         }
                     }
                 }
             }
         }
-
-        if count > 20 {
-            let ref_cx = sum_x / (count as f32);
-            let ref_cy = sum_y / (count as f32);
-            return Some((ref_cx, ref_cy, rough_r));
-        }
     }
 
-    best
+    None
 }
 
 /// Pure Rust scanner entrypoint shared by WebAssembly, C FFI, Swift, Flutter, and Android JNI.
@@ -856,42 +1303,45 @@ pub fn scan_frame(rgba: &[u8], width: usize, height: usize, aggressive: bool) ->
         };
     }
 
-    let g = to_grayscale(rgba, total_pixels);
-
-    let (cx, cy, scale) = if let Some((bx, by, br)) = find_center(&g, width, height) {
-        (bx, by, br / CENTER_R)
-    } else {
-        (width as f32 / 2.0, height as f32 / 2.0, (width.min(height) as f32) / 400.0)
-    };
-
-    let scales = [1.0, 0.98, 1.02, 0.95, 1.05].map(|f| scale * f);
-    let rings_to_try = [5, 6, 7, 8, 9, 10, 4, 11, 12, 13, 14];
-
-    for &sc in &scales {
-        for &k in &rings_to_try {
-            for &d in &[0.35f32, 0.37f32] {
-                let mut best_rot = 0.0f32;
-                let mut best_s = 999.0f32;
-
-                for deg in (0..360).step_by(3) {
-                    let rot = (deg as f32) * std::f32::consts::PI / 180.0;
-                    let s = finder_score(&g, width, height, cx, cy, sc, k, d, rot, 1.0, 0.0);
-                    if s < best_s {
-                        best_s = s;
-                        best_rot = rot;
-                    }
+    // Downsample > 600px frames for 10x faster scanning and noise reduction (matches circle-scanner.js)
+    let max_dim = 600usize;
+    let (work_rgba, w, h): ( std::borrow::Cow<'_, [u8]>, usize, usize ) =
+        if width > max_dim || height > max_dim {
+            let sc = (max_dim as f32 / width as f32).min(max_dim as f32 / height as f32);
+            let tw = ((width as f32 * sc).round() as usize).max(1);
+            let th = ((height as f32 * sc).round() as usize).max(1);
+            let inv_sc = 1.0 / sc;
+            let mut down = vec![0u8; tw * th * 4];
+            for dy in 0..th {
+                let sy = ((dy as f32 * inv_sc).round() as usize).min(height - 1);
+                let dst_row = dy * tw * 4;
+                let src_row = sy * width * 4;
+                for dx in 0..tw {
+                    let sx = ((dx as f32 * inv_sc).round() as usize).min(width - 1);
+                    let di = dst_row + dx * 4;
+                    let si = src_row + sx * 4;
+                    down[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
                 }
+            }
+            (std::borrow::Cow::Owned(down), tw, th)
+        } else {
+            (std::borrow::Cow::Borrowed(rgba), width, height)
+        };
 
-                if best_s > 225.0 {
-                    continue;
-                }
+    let len = w * h;
 
-                for off in [-1.2, -0.6, 0.0, 0.6, 1.2] {
-                    let rot = best_rot + (off as f32) * std::f32::consts::PI / 180.0;
-                    if let Some(res) = try_config(&g, width, height, cx, cy, sc, k, d, rot, aggressive, 1.0, 0.0) {
-                        return res;
-                    }
-                }
+    // 1. Primary standard luminance pass
+    let g_lum = to_channel_grayscale(&work_rgba, len, 0);
+    if let Some(res) = scan_grayscale_buffer(&g_lum, w, h, aggressive) {
+        return res;
+    }
+
+    // 2. High-chroma color pass for Pink, Red, Magenta, Cyan, Emerald, Sunset, and Neon barcodes
+    if has_color_saturation(&work_rgba) {
+        for mode in [1u8, 2u8, 3u8, 4u8] {
+            let g_col = to_channel_grayscale(&work_rgba, len, mode);
+            if let Some(res) = scan_grayscale_buffer(&g_col, w, h, aggressive) {
+                return res;
             }
         }
     }
@@ -908,5 +1358,124 @@ pub fn scan_frame(rgba: &[u8], width: usize, height: usize, aggressive: bool) ->
         sep: 0.0,
         fixed: 0,
         reason: Some("No valid circular barcode detected".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Renders a synthetic anti-aliased RGBA image in arbitrary ink color & rotation to test
+    /// multi-ring pink/colored UTF-8 barcodes (`"code0000อึ๊ดึ๊аnこに"`).
+    fn render_colored_loncle(payload: &str, rings: usize, ink_rgb: [u8; 3], size: usize, rot_rad: f32) -> Vec<u8> {
+        let d = 0.35f32;
+        let bytes = payload.as_bytes();
+        let rs = radii(rings);
+        let ns: Vec<usize> = rs.iter().map(|&r| slot_count(r, d)).collect();
+        let cap: usize = ns.iter().map(|&n| n - 1).sum();
+        let mut chk = 0u8;
+        for &b in bytes {
+            chk = chk.wrapping_add(b);
+        }
+        let mut seq = Vec::with_capacity(cap);
+        for i in (0..16).rev() {
+            seq.push(((bytes.len() >> i) & 1) as u8);
+        }
+        for &b in bytes {
+            for i in (0..8).rev() {
+                seq.push(((b >> i) & 1) as u8);
+            }
+        }
+        for i in (0..8).rev() {
+            seq.push(((chk >> i) & 1) as u8);
+        }
+        let mut rng = Mulberry32::new(xmur3_seed(&format!("{}#pad", payload)));
+        while seq.len() < cap {
+            seq.push(if rng.next_f64() > 0.5 { 1 } else { 0 });
+        }
+
+        let mut ring_runs = Vec::with_capacity(rings);
+        let mut idx = 0;
+        for &n in &ns {
+            let mut rbits = Vec::with_capacity(n);
+            for j in 0..n {
+                if j == 0 {
+                    rbits.push(1u8);
+                } else {
+                    rbits.push(seq[idx]);
+                    idx += 1;
+                }
+            }
+            ring_runs.push(get_runs(&rbits));
+        }
+
+        let mut rgba = vec![255u8; size * size * 4];
+        let scale = size as f32 / 400.0;
+        let cx = size as f32 * 0.5;
+        let cy = size as f32 * 0.5;
+        let two_pi = std::f32::consts::PI * 2.0;
+
+        for y in 0..size {
+            for x in 0..size {
+                let dx = (x as f32 + 0.5 - cx) / scale;
+                let dy = (y as f32 + 0.5 - cy) / scale;
+                let dist = dx.hypot(dy);
+                let off = (y * size + x) * 4;
+                if dist <= CENTER_R {
+                    rgba[off] = 0;
+                    rgba[off + 1] = 0;
+                    rgba[off + 2] = 0;
+                    continue;
+                }
+                for (ri, &r) in rs.iter().enumerate() {
+                    if (dist - r).abs() <= 3.75 {
+                        let n = ns[ri] as f32;
+                        let slot = two_pi / n;
+                        let mut ang = dy.atan2(dx) - rot_rad;
+                        while ang < 0.0 {
+                            ang += two_pi;
+                        }
+                        while ang >= two_pi {
+                            ang -= two_pi;
+                        }
+                        let mut hit = false;
+                        for run in &ring_runs[ri] {
+                            if run.full {
+                                hit = true;
+                                break;
+                            }
+                            let a0 = (run.start as f32) * slot + slot * DASH_OFF;
+                            let a1 = a0 + ((run.len - 1) as f32) * slot + slot * DASH_LEN;
+                            let mut check_a = ang;
+                            if check_a < a0 {
+                                check_a += two_pi;
+                            }
+                            if check_a >= a0 && check_a <= a1 {
+                                hit = true;
+                                break;
+                            }
+                        }
+                        if hit {
+                            rgba[off] = ink_rgb[0];
+                            rgba[off + 1] = ink_rgb[1];
+                            rgba[off + 2] = ink_rgb[2];
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        rgba
+    }
+
+    #[test]
+    fn decodes_pink_multiring_utf8_without_false_zero() {
+        let payload = "code0000อึ๊ดึ๊аnこに";
+        // Bright pink/rose theme (#e11d48 = [225, 29, 72]) on 9 rings (35 UTF-8 bytes)
+        let img = render_colored_loncle(payload, 9, [225, 29, 72], 600, 0.73);
+        let res = scan_frame(&img, 600, 600, true);
+        assert!(res.ok, "Expected pink 9-ring barcode to decode, got: {:?}", res.reason);
+        assert_eq!(res.text.as_deref(), Some(payload));
+        assert_eq!(res.rings, 9);
     }
 }
