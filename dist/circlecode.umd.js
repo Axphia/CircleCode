@@ -1,5 +1,5 @@
 /**
- * CircleCode v1.1.8 — Universal Module Definition (UMD)
+ * CircleCode v1.1.9 — Universal Module Definition (UMD)
  * https://circlecode.js.org
  * (c) 2026 Axphia Project. MIT License.
  */
@@ -33,7 +33,7 @@
  * contexts/strings, so this file also imports cleanly in Node.
  */
 
-const VERSION = '1.1.8';
+const VERSION = '1.1.9';
 const DISC_R = 190;
 const R_START = 55;
 const R_END = 157;
@@ -492,7 +492,7 @@ if (typeof window !== 'undefined') window.CircleCode = CircleCode;
 
   // --- Scanner ---
   var scannerExports = (function () {
-/* Circle Code Scanner v1.1.8 — dependency-free JavaScript circular code decoder.
+/* Circle Code Scanner v1.1.9 — dependency-free JavaScript circular code decoder.
  *
  * Scans CircleCode circular barcodes from images, canvases, and live camera streams.
  * Works 100% client-side in the browser or headless in Node.js.
@@ -505,7 +505,7 @@ if (typeof window !== 'undefined') window.CircleCode = CircleCode;
  *   <!-- Exposes window.CircleScanner -->
  */
 
-const VERSION = '1.1.8';
+const VERSION = '1.1.9';
 const DISC_R = 190;
 const R_START = 55;
 const R_END = 157;

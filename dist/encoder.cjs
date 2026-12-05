@@ -1,5 +1,5 @@
 /**
- * CircleCode Encoder v1.1.8 — CommonJS
+ * CircleCode Encoder v1.1.9 — CommonJS
  * https://circlecode.js.org
  * (c) 2026 Axphia Project. MIT License.
  */
@@ -20,7 +20,7 @@ module.exports = (function () {
  * contexts/strings, so this file also imports cleanly in Node.
  */
 
-const VERSION = '1.1.8';
+const VERSION = '1.1.9';
 const DISC_R = 190;
 const R_START = 55;
 const R_END = 157;

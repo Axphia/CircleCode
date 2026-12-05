@@ -1,12 +1,12 @@
 /**
- * CircleCode Scanner v1.1.8 — CommonJS
+ * CircleCode Scanner v1.1.9 — CommonJS
  * https://circlecode.js.org
  * (c) 2026 Axphia Project. MIT License.
  */
 'use strict';
 
 module.exports = (function () {
-/* Circle Code Scanner v1.1.8 — dependency-free JavaScript circular code decoder.
+/* Circle Code Scanner v1.1.9 — dependency-free JavaScript circular code decoder.
  *
  * Scans CircleCode circular barcodes from images, canvases, and live camera streams.
  * Works 100% client-side in the browser or headless in Node.js.
@@ -19,7 +19,7 @@ module.exports = (function () {
  *   <!-- Exposes window.CircleScanner -->
  */
 
-const VERSION = '1.1.8';
+const VERSION = '1.1.9';
 const DISC_R = 190;
 const R_START = 55;
 const R_END = 157;

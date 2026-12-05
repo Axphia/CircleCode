@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.9] - 2026-12-06
+
+### Fixed
+- **Native FFI Buffer Safety (`native/rust/src/ffi.rs`, `native/include/circlecode.h`, Swift, Flutter):** Fixed `circlecode_scan_rgba` to return the actual bytes written (or negative required capacity on overflow) instead of the untruncated payload length, preventing potential out-of-bounds reads on payloads longer than 255 bytes.
+- **Android JNI & CMake Linking (`native/CMakeLists.txt`, `native/bindings/java/`):** Added an `IMPORTED` `circlecode_core` target linked into `circlecode_jni`, fixed the `circlecode.h` include path, and updated `CircleCode.java` to load both `circlecode_core` and `circlecode_jni`.
+- **ESM / CJS / UMD / TypeScript Export Parity:** Aligned all 45 public exports across `index.js` (including `export default`), `index.cjs`, `index.d.ts`, `dist/circlecode.umd.js`, and `dist/circlecode.min.js`, and added scoped `dist/encoder.{cjs,d.ts}` and `dist/scanner.{cjs,d.ts}` subpaths.
+- **WASM Node.js Fallback (`wasm/index.js`):** Added `fs/promises` fallback in `ensureWasm()` when called without arguments in Node.js, unified `build:wasm` output to `wasm/`, and removed duplicate `native/rust/pkg/`.
+
+### Changed
+- **Modular Rust Architecture (`native/rust/src/`):** Split monolithic `lib.rs` into `core.rs`, `wasm.rs`, and `ffi.rs`, and gated `serde_json` to non-WASM targets.
+- **Hardened Build & Separated CI/Release Workflows:** Replaced regex comment stripping in `scripts/build.js` with a state-machine parser + `vm.Script` validation, separated CI (`push`/`PR`) from `v*` tag Release/Publish in `.github/workflows/`, updated `.gitignore`, extracted `test/helpers.js`, and added CommonJS tests.
+
+---
+
 ## [1.1.8] - 2026-11-04
 
 ### Added
